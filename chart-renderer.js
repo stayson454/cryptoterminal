@@ -239,7 +239,7 @@
         case 'footprint': return 72;
         case 'profile': return 6;
         case 'depthmap': return 6;
-        default: return 7;
+        default: return 10;
       }
     }
 
@@ -937,7 +937,7 @@
     _drawCandles(ctx, i0, i1) {
       const cs = this._candles();
       const bw = this.barW;
-      const body = Math.max(1, Math.round(bw * (this.opt.view === 'depthmap' ? 0.55 : 0.65)));
+      const body = Math.max(1, Math.round(bw * (this.opt.view === 'depthmap' ? 0.55 : this.opt.view === 'candles' ? 0.78 : 0.65)));
       for (let i = i0; i <= i1; i++) {
         const c = cs[i];
         if (!c) continue;
@@ -1137,9 +1137,9 @@
       const labelled = [];
       for (const v of vis) {
         const r = 3 + 10 * Math.sqrt(v.o.notional / mx);
-        const col = v.o.buy ? this.C.up : this.C.down;
-        ctx.fillStyle = this.rgba(col, 0.32);
-        ctx.strokeStyle = this.rgba(col, 0.95);
+        const col = v.o.buy ? '#2aa9c9' : '#f08a3c';   // покупка — бирюзовый, продажа — оранжевый (не путать с цветом свечей)
+        ctx.fillStyle = this.rgba(col, 0.3);
+        ctx.strokeStyle = this.rgba(col, 0.9);
         ctx.lineWidth = 1.2;
         ctx.beginPath();
         ctx.arc(v.x, v.y, r, 0, Math.PI * 2);
@@ -1233,6 +1233,9 @@
         ctx.lineTo(x1, y);
         ctx.stroke();
         ctx.setLineDash([]);
+        if (!it.active && x1 < this.plotW - 2) {   // крестик в точке, где стенка исчезла
+          ctx.beginPath(); ctx.moveTo(x1 - 3, y - 3); ctx.lineTo(x1 + 3, y + 3); ctx.moveTo(x1 + 3, y - 3); ctx.lineTo(x1 - 3, y + 3); ctx.stroke();
+        }
         // подпись суммы у правого края линии; соседние подписи ближе 12px не рисуем
         if (!placed.some((yy) => Math.abs(yy - y) < 12)) {
           placed.push(y);

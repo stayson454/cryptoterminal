@@ -597,3 +597,6 @@ body:not([data-route="chart"]) .ct-ctxbar { display: none; }
 
 .ct-data-chip { margin-left: auto; white-space: nowrap; font-size: .72rem; color: var(--color-warn); cursor: help; padding-left: .75rem; }
 .ct-data-chip[data-ok="true"] { color: var(--color-up); }
+
+/* профиль объёма справа от графика, как у inchart */
+.ct-cell .ct-profile-col { order: 2; }

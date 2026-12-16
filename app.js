@@ -35,7 +35,7 @@
 
   // пресеты слоёв для кнопок «Вид»; дальше слои переключаются независимо
   const LAYER_PRESETS = {
-    candles: { candles: true, clusters: false, heat: true },
+    candles: { candles: true, clusters: false, heat: false },
     profile: { candles: false, clusters: true, heat: true },
     footprint: { candles: false, clusters: true, heat: true },
     depthmap: { candles: true, clusters: false, heat: true }
@@ -49,7 +49,7 @@
     }
     return {
       market: 'futures', symbol: 'BTCUSDT', tf: '5m',
-      view: 'profile', metric: 'delta',
+      view: 'candles', metric: 'delta',
       detail: {}, zBase: '4h',
       indicators: IND.defaultSet()
     };
@@ -104,6 +104,13 @@
           delete cl.heatAlpha;
         }
         out.legendOpen = false; out.ctxOpen = false; out.cleanV2 = true;
+      }
+      // вид «как у inchart» (один раз): чистые свечи без тепловой карты, стенки и крупные заявки включены
+      if (!out.lookV4) {
+        for (const t of out.tabs || []) for (const cl of t.cells || []) {
+          cl.view = 'candles'; cl.layers = { candles: true, clusters: false, heat: false, big: true, walls: true, liqmap: false };
+        }
+        out.lookV4 = true;
       }
       if (!out.ctxV3) { out.ctxOpen = true; out.ctxV3 = true; }
       if (!out.watch.demoAdded) {
@@ -234,7 +241,7 @@
         const b = e.target.closest('[data-layer]');
         if (!b) return;
         const c = this.cell;
-        c.layers = Object.assign({ big: false, walls: false }, c.layers || LAYER_PRESETS[c.view] || LAYER_PRESETS.candles);
+        c.layers = Object.assign({ big: true, walls: true }, c.layers || LAYER_PRESETS[c.view] || LAYER_PRESETS.candles);
         c.layers[b.dataset.layer] = !c.layers[b.dataset.layer];
         save();
         this.pushOptions();
@@ -368,7 +375,7 @@
       const c = this.cell;
       const e = this.engine;
       const base = (e.info && e.info.base) || D.assetOf(c.symbol);
-      const layers = Object.assign({ big: false, walls: false }, c.layers || LAYER_PRESETS[c.view] || LAYER_PRESETS.candles);
+      const layers = Object.assign({ big: true, walls: true }, c.layers || LAYER_PRESETS[c.view] || LAYER_PRESETS.candles);
       const heatAlpha = c.heatAlpha === undefined ? 0.35 : c.heatAlpha;
       this.renderer.setOptions({
         view: c.view,
