@@ -713,6 +713,7 @@
       if (L.liqmap) this._drawLiqMap(ctx);
       if (L.liqd) this._drawLiqDiamonds(ctx);
       if (L.book) this._drawBook(ctx);
+      if (L.mwalls) this._drawMWalls(ctx);
       if (L.bounce) this._drawBounce(ctx);
       if (L.hlliq) this._drawHlLiq(ctx);
       if (L.walls !== false) this._drawWalls(ctx);
@@ -1273,6 +1274,64 @@
         ctx.font = (m.k === 'S' ? 'bold 15px ' : '12px ') + 'sans-serif';
         if (m.k === 'd') { ctx.fillStyle = 'rgba(240,90,90,0.95)'; ctx.fillText('▼', x, this.yOf(c.h) - 10); }
         else { ctx.fillStyle = m.k === 'S' ? 'rgba(60,220,140,1)' : 'rgba(60,200,130,0.85)'; ctx.fillText('▲', x, y); }
+      }
+      ctx.restore();
+    }
+
+    /** Стенки с трёх бирж (Binance + Bybit + OKX, считает сервер): сумма лимитных заявок в корзине цены, линия от появления до исчезновения. */
+    _drawMWalls(ctx) {
+      const e = this.engine;
+      if (!e) return;
+      const coin = e.market === 'futures' && /^(BTC|ETH|SOL)USDT$/.test(e.symbol) ? e.symbol.replace('USDT', '') : null;
+      ctx.save();
+      ctx.font = '10px ' + (this.C && this.C.mono ? this.C.mono : 'monospace');
+      ctx.textBaseline = 'middle';
+      if (!coin) {
+        ctx.fillStyle = this.rgba(this.C.faint, 0.9); ctx.textAlign = 'left';
+        ctx.fillText('Стенки 3 бирж: только BTC/ETH/SOL фьючерсы', 12, 28);
+        ctx.restore(); return;
+      }
+      const M = (global.__ctMW = global.__ctMW || {});
+      const H = (M[coin] = M[coin] || { t: 0, d: null, busy: false });
+      if (Date.now() - H.t > 10000 && !H.busy) {
+        H.busy = true;
+        const cfg = global.CT_CONFIG || {};
+        const st = /\.github\.io$/.test(location.hostname) || location.protocol === 'file:';
+        const API = st ? String(cfg.marginApi || '').replace(/\/+$/, '') : '';
+        if (st && !API) { H.t = Date.now(); H.busy = false; ctx.restore(); return; }
+        fetch(API + '/api/walls?coin=' + coin, { cache: 'no-store' }).then((r) => r.json()).then((d) => { H.d = d; }).catch(() => {}).then(() => { H.t = Date.now(); H.busy = false; this.requestDraw(true); });
+      }
+      const d = H.d;
+      ctx.textAlign = 'left';
+      if (!d || !d.walls) {
+        ctx.fillStyle = this.rgba(this.C.faint, 0.9);
+        ctx.fillText('Стенки 3 бирж: загрузка/нет данных сервера', 12, 28);
+        ctx.restore(); return;
+      }
+      ctx.fillStyle = this.rgba(this.C.faint, 0.9);
+      ctx.fillText('Стенки 3 бирж (Binance+Bybit+OKX), от ' + fmtCompact(d.min_usd) + ' $ · запись сервера, глубина — вблизи цены', 12, 28);
+      const mx = Math.max.apply(null, d.walls.map((w) => w.max).concat([1]));
+      const ab = { Binance: 'B', Bybit: 'Y', OKX: 'O' };
+      const vis = d.walls.map((w) => ({ w, y: this.yOf(w.price), x0: this._tx(w.t0), x1: w.active ? this.plotW : this._tx(w.t1) }))
+        .filter((o) => o.y > 0 && o.y < this.mainH && o.x1 > 0 && o.x0 < this.plotW);
+      let lastLabelY = -99;
+      vis.sort((a, b) => a.y - b.y);
+      for (const o of vis) {
+        const w = o.w;
+        const col = w.side === 'bid' ? [42, 169, 201] : [240, 138, 60];
+        const x0 = Math.max(0, o.x0); const x1 = Math.min(this.plotW, o.x1);
+        ctx.strokeStyle = this.rgba(col, w.active ? 0.9 : 0.55);
+        ctx.lineWidth = 1 + 2 * Math.sqrt(w.max / mx);
+        ctx.setLineDash(w.active ? [] : [4, 3]);
+        ctx.beginPath(); ctx.moveTo(x0, o.y); ctx.lineTo(x1, o.y); ctx.stroke();
+        ctx.setLineDash([]);
+        if (!w.active) { ctx.beginPath(); ctx.moveTo(x1 - 3, o.y - 3); ctx.lineTo(x1 + 3, o.y + 3); ctx.moveTo(x1 - 3, o.y + 3); ctx.lineTo(x1 + 3, o.y - 3); ctx.stroke(); }
+        if (Math.abs(o.y - lastLabelY) >= 12) {
+          lastLabelY = o.y;
+          ctx.fillStyle = this.rgba(col, 0.95); ctx.textAlign = 'right';
+          const exs = Object.keys(w.ex || {}).map((k) => ab[k] || k[0]).join('');
+          ctx.fillText(fmtCompact(w.active ? w.now : w.max) + ' $ · ' + exs, Math.min(this.plotW - 4, x1 - 6), o.y - 6);
+        }
       }
       ctx.restore();
     }

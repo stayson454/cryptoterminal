@@ -41,6 +41,7 @@ from hlwhales import HlWhales
 from notifier import Notifier
 from tradesrec import TradeRec
 from oicollector import OICollector
+from wallcollector import WallCollector
 from liqcollector import LiqCollector
 
 ROOT = os.path.dirname(os.path.abspath(__file__))
@@ -536,6 +537,9 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                 if u.path == '/api/netbuy':
                     r = TREC.netbuy(q.get('symbol', 'BTCUSDT').upper(), int(q.get('tf', 300000)), int(q.get('from', 0)))
                     return self._json(r if r is not None else {'error': 'unsupported'}, 200 if r is not None else 400)
+                if u.path == '/api/walls':
+                    r = WALLS.get(q.get('coin', 'BTC'))
+                    return self._json(r if r is not None else {'error': 'unsupported'}, 200 if r is not None else 400)
                 if u.path == '/api/oi':
                     return self._json(OIC.get(q.get('coin', 'BTC'), float(q.get('hours', 24))))
                 if u.path == '/api/liqmin':
@@ -578,6 +582,7 @@ HL = None
 NOTIFY = None
 TREC = None
 OIC = None
+WALLS = None
 
 
 def calendar_get():
@@ -644,6 +649,9 @@ def main():
     global TREC
     TREC = TradeRec(DATA_DIR)
     TREC.start()
+    global WALLS
+    WALLS = WallCollector()
+    WALLS.start()
     global OIC
     OIC = OICollector(DATA_DIR)
     OIC.start()
