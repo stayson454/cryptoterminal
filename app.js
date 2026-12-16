@@ -552,6 +552,8 @@
     if (state.dock.open && state.dock.view === 'instruments' && state.dock.tab === 'ctx' && window.CTDock) window.CTDock.setCoin(cellState().symbol.replace(/[-_]?USDT.*$/, ''));
     const v = activeView();
     const c = cellState();
+    const baseCoin = cellState().symbol.replace(/[-_]?USDT.*$/, '');
+    $$('#coin-group [data-coin]').forEach((b) => { b.setAttribute('aria-pressed', b.dataset.coin === baseCoin ? 'true' : 'false'); b.disabled = !symbolFor(cellState().market, b.dataset.coin); });
     $$('#tf-group [data-tf]').forEach((b) => b.setAttribute('aria-pressed', b.dataset.tf === c.tf ? 'true' : 'false'));
     $$('#view-group [data-view]').forEach((b) => b.setAttribute('aria-pressed', b.dataset.view === c.view ? 'true' : 'false'));
     $('#metric-label').textContent = METRIC_LABEL[c.metric];
@@ -574,7 +576,25 @@
     $$('#layout-group [data-layout]').forEach((b) => b.setAttribute('aria-checked', b.dataset.layout === tab().layout ? 'true' : 'false'));
   }
 
+  /** Символ той же монеты в формате текущей площадки. */
+  function symbolFor(market, coin) {
+    if (market === 'okx') return coin + '-USDT-SWAP';
+    if (market === 'futures' || market === 'spot' || market === 'bybit') return coin + 'USDT';
+    return null;
+  }
+
   function bindHeader() {
+    $('#coin-group').addEventListener('click', (e) => {
+      const b = e.target.closest('[data-coin]');
+      const c = cellState();
+      if (!b) return;
+      const sym = symbolFor(c.market, b.dataset.coin);
+      if (!sym || sym === c.symbol) return;
+      c.symbol = sym;
+      save();
+      reloadActive();
+      syncHeader();
+    });
     $('#tf-group').addEventListener('click', (e) => {
       const b = e.target.closest('[data-tf]');
       if (!b || b.dataset.tf === cellState().tf) return;

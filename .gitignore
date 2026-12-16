@@ -2,3 +2,4 @@ config.local.json
 data/
 __pycache__/
 .publish/
+.claude/tmp_*.py
