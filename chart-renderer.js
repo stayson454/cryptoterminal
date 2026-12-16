@@ -1094,6 +1094,8 @@
       ctx.font = '10px ' + (this.C && this.C.mono ? this.C.mono : 'monospace');
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
+      vis.sort((a, b) => b.o.notional - a.o.notional);   // крупные первыми: подпись получает самый большой из соседей
+      const labelled = [];
       for (const v of vis) {
         const r = 3 + 10 * Math.sqrt(v.o.notional / mx);
         const col = v.o.buy ? this.C.up : this.C.down;
@@ -1104,7 +1106,8 @@
         ctx.arc(v.x, v.y, r, 0, Math.PI * 2);
         ctx.fill();
         ctx.stroke();
-        if (r > 9) {
+        if (r > 9 && !labelled.some((q) => Math.abs(q.x - v.x) < 38 && Math.abs(q.y - v.y) < 14)) {
+          labelled.push(v);
           ctx.fillStyle = this.rgba(this.C.text || '#ffffff', 0.95);
           ctx.fillText(fmtCompact(v.o.notional), v.x, v.y);
         }

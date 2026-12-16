@@ -97,6 +97,14 @@
         out.watch.favorites = (out.watch.favorites || []).concat(['bybit:BTCUSDT', 'bybit:ETHUSDT', 'okx:BTC-USDT-SWAP', 'okx:ETH-USDT-SWAP'].filter((x) => !(out.watch.favorites || []).includes(x)));
         out.watch.bybitOkxAdded = true;
       }
+      // «чистый график» (один раз): лишние слои выключены, тепловая карта тише, легенда и лента контекста скрыты
+      if (!out.cleanV2) {
+        for (const t of out.tabs || []) for (const cl of t.cells || []) {
+          if (cl.layers) { cl.layers.big = false; cl.layers.walls = false; cl.layers.liqmap = false; }
+          delete cl.heatAlpha;
+        }
+        out.legendOpen = false; out.ctxOpen = false; out.cleanV2 = true;
+      }
       if (!out.watch.demoAdded) {
         if (!out.watch.favorites.includes('demo:DEMOUSDT')) out.watch.favorites.push('demo:DEMOUSDT');
         out.watch.demoAdded = true;
@@ -222,10 +230,11 @@
         views.forEach((v) => v.pushOptions());
       });
       q('layers').addEventListener('click', (e) => {
+        if (e.target.closest('[data-ctx-toggle]')) { state.ctxOpen = !state.ctxOpen; save(); views.forEach((v) => v.pushOptions()); return; }
         const b = e.target.closest('[data-layer]');
         if (!b) return;
         const c = this.cell;
-        c.layers = Object.assign({ big: true, walls: true }, c.layers || LAYER_PRESETS[c.view] || LAYER_PRESETS.candles);
+        c.layers = Object.assign({ big: false, walls: false }, c.layers || LAYER_PRESETS[c.view] || LAYER_PRESETS.candles);
         c.layers[b.dataset.layer] = !c.layers[b.dataset.layer];
         save();
         this.pushOptions();
@@ -359,8 +368,8 @@
       const c = this.cell;
       const e = this.engine;
       const base = (e.info && e.info.base) || D.assetOf(c.symbol);
-      const layers = Object.assign({ big: true, walls: true }, c.layers || LAYER_PRESETS[c.view] || LAYER_PRESETS.candles);
-      const heatAlpha = c.heatAlpha === undefined ? 0.6 : c.heatAlpha;
+      const layers = Object.assign({ big: false, walls: false }, c.layers || LAYER_PRESETS[c.view] || LAYER_PRESETS.candles);
+      const heatAlpha = c.heatAlpha === undefined ? 0.35 : c.heatAlpha;
       this.renderer.setOptions({
         view: c.view,
         layers,
@@ -390,7 +399,9 @@
     renderCtx(c) {
       const el = this.q('ctx');
       if (!el) return;
-      if (c.market !== 'futures' || !window.CTCtx) { el.hidden = true; return; }
+      const tg = this.q('ctxtoggle');
+      if (tg) { tg.hidden = c.market !== 'futures'; tg.setAttribute('aria-pressed', state.ctxOpen ? 'true' : 'false'); }
+      if (c.market !== 'futures' || !window.CTCtx || !state.ctxOpen) { el.hidden = true; return; }
       const d = window.CTCtx.get(c.symbol, () => { if (this.el.isConnected) this.renderCtx(c); });
       el.hidden = false;
       const f = (v, n) => (v === null || v === undefined || !isFinite(v) ? '—' : v.toLocaleString('ru-RU', { minimumFractionDigits: n, maximumFractionDigits: n }));
