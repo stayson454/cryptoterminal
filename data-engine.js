@@ -42,7 +42,10 @@
       ws: 'wss://stream.binance.com:9443/ws',
       klineMax: 1000,
       depthLimit: 1000
-    }
+    },
+    // Bybit и OKX работают через адаптеры (VENUE_ADAPTERS): свои REST/WS-форматы, без aggTrades-id
+    bybit: { id: 'bybit', label: 'Bybit фьючерсы', adapter: true, klineMax: 1000, depthLimit: 500 },
+    okx: { id: 'okx', label: 'OKX свопы', adapter: true, klineMax: 1000, depthLimit: 2000 }
   };
 
   const BUCKET_PCT = 0.05;          // ширина корзины сетки стакана, %
@@ -188,8 +191,14 @@
   // ---------------------------------------------------------- exchangeInfo
   const exInfoCache = { futures: null, spot: new Map() };
 
+  const adapterInfoCache = new Map();
   async function getSymbolInfo(market, symbol) {
     const m = MARKETS[market];
+    if (m.adapter) {
+      const key = market + ':' + symbol;
+      if (!adapterInfoCache.has(key)) adapterInfoCache.set(key, await VENUE_ADAPTERS[market].info(symbol));
+      return adapterInfoCache.get(key);
+    }
     if (market === 'futures') {
       if (!exInfoCache.futures) {
         const j = await fetchJSON(m.rest + '/exchangeInfo');
@@ -217,6 +226,11 @@
   /** Свечи с пагинацией назад, если limit больше максимума биржи. */
   async function fetchKlines(market, symbol, interval, total) {
     const m = MARKETS[market];
+    if (m.adapter) {
+      const ks = await VENUE_ADAPTERS[market].klines(symbol, interval, total);
+      const seen0 = new Set();
+      return ks.filter((k) => (seen0.has(k.t) ? false : (seen0.add(k.t), true))).sort((a, b) => a.t - b.t);
+    }
     let out = [];
     let endTime = null;
     while (out.length < total) {
@@ -236,6 +250,112 @@
     out.sort((a, b) => a.t - b.t);
     return out;
   }
+
+
+  // ------------------------------------------------- адаптеры Bybit и OKX
+  // Единый вид сделки: { id, p, q (монеты), T (мс), buy (агрессор — покупатель) }.
+  // У этих бирж нет aggTrades с монотонными id и нет taker-объёма в свечах:
+  //   • для свечей вне покрытия ленты сделок buy/n = NaN (на графике «—», не ноль);
+  //   • история сделок — последние ~1000–1500 исполнений, дальше кластеры копятся вживую.
+  const BYBIT_TF = { '1m': '1', '5m': '5', '15m': '15', '1h': '60', '4h': '240' };
+  const OKX_TF = { '1m': '1m', '5m': '5m', '15m': '15m', '1h': '1H', '4h': '4H' };
+  const BYBIT = 'https://api.bybit.com';
+  const OKX = 'https://www.okx.com';
+  const klineRow = (t, o, h, l, c, v, q) => ({ t, o: +o, h: +h, l: +l, c: +c, v: +v, q: +q, n: NaN, buy: NaN, buyQ: NaN });
+
+  const VENUE_ADAPTERS = {
+    bybit: {
+      wsUrl: 'wss://stream.bybit.com/v5/public/linear',
+      wsPing: '{"op":"ping"}',
+      async info(symbol) {
+        const j = await fetchJSON(BYBIT + '/v5/market/instruments-info?category=linear&symbol=' + encodeURIComponent(symbol));
+        const s = j.result && j.result.list && j.result.list[0];
+        if (!s) throw new Error('Символ ' + symbol + ' не найден на Bybit (linear)');
+        return { tick: +s.priceFilter.tickSize, base: s.baseCoin, quote: s.quoteCoin, status: s.status, ctMul: 1 };
+      },
+      async klines(symbol, tf, total) {
+        let out = [];
+        let end = null;
+        while (out.length < total) {
+          const need = Math.min(1000, total - out.length);
+          const j = await fetchJSON(BYBIT + '/v5/market/kline?category=linear&symbol=' + symbol + '&interval=' + BYBIT_TF[tf] + '&limit=' + need + (end !== null ? '&end=' + end : ''));
+          const rows = (j.result && j.result.list) || [];
+          if (!rows.length) break;
+          const parsed = rows.map((k) => klineRow(+k[0], k[1], k[2], k[3], k[4], k[5], k[6])).reverse();
+          out = parsed.concat(out);
+          end = parsed[0].t - 1;
+          if (rows.length < need) break;
+        }
+        return out;
+      },
+      async recentTrades(symbol) {
+        const j = await fetchJSON(BYBIT + '/v5/market/recent-trade?category=linear&symbol=' + symbol + '&limit=1000');
+        return ((j.result && j.result.list) || []).map((x) => ({ id: x.execId, p: +x.price, q: +x.size, T: +x.time, buy: x.side === 'Buy' }));
+      },
+      wsOnOpen(ws, symbol) { ws.send(JSON.stringify({ op: 'subscribe', args: ['publicTrade.' + symbol] })); },
+      wsParse(m) {
+        if (!m || !m.topic || String(m.topic).indexOf('publicTrade.') !== 0 || !Array.isArray(m.data)) return null;
+        return m.data.map((x) => ({ id: x.i, p: +x.p, q: +x.v, T: +x.T, buy: x.S === 'Buy' }));
+      },
+      async depth(symbol) {
+        const j = await fetchJSON(BYBIT + '/v5/market/orderbook?category=linear&symbol=' + symbol + '&limit=500', 2);
+        return { bids: j.result.b, asks: j.result.a };
+      }
+    },
+    okx: {
+      wsUrl: 'wss://ws.okx.com/ws/v5/public',
+      wsPing: 'ping',
+      async info(symbol) {
+        const j = await fetchJSON(OKX + '/api/v5/public/instruments?instType=SWAP&instId=' + encodeURIComponent(symbol));
+        const s = j.data && j.data[0];
+        if (!s) throw new Error('Своп ' + symbol + ' не найден на OKX');
+        if (s.ctType && s.ctType !== 'linear') throw new Error('OKX: поддерживаются только линейные свопы (USDT)');
+        const parts = String(s.uly || s.instId).split('-');
+        return { tick: +s.tickSz, base: parts[0], quote: parts[1] || 'USDT', status: s.state, ctMul: (+s.ctVal) * (+s.ctMult || 1) };
+      },
+      async klines(symbol, tf, total) {
+        let out = [];
+        const bar = OKX_TF[tf];
+        let j = await fetchJSON(OKX + '/api/v5/market/candles?instId=' + symbol + '&bar=' + bar + '&limit=300');
+        let rows = j.data || [];
+        const conv = (k) => klineRow(+k[0], k[1], k[2], k[3], k[4], k[6], k[7]);   // volCcy — в монетах, volCcyQuote — в USDT
+        out = rows.map(conv).reverse();
+        while (out.length < total && rows.length) {
+          j = await fetchJSON(OKX + '/api/v5/market/history-candles?instId=' + symbol + '&bar=' + bar + '&limit=100&after=' + out[0].t);
+          rows = j.data || [];
+          if (!rows.length) break;
+          out = rows.map(conv).reverse().concat(out);
+        }
+        return out.slice(-total);
+      },
+      async recentTrades(symbol, info) {
+        const mul = info.ctMul;
+        const conv = (x) => ({ id: x.tradeId, p: +x.px, q: +x.sz * mul, T: +x.ts, buy: x.side === 'buy' });
+        let j = await fetchJSON(OKX + '/api/v5/market/trades?instId=' + symbol + '&limit=500');
+        let rows = j.data || [];
+        let out = rows.map(conv);
+        for (let page = 0; page < 8 && rows.length; page++) {
+          const last = rows[rows.length - 1].tradeId;
+          try { j = await fetchJSON(OKX + '/api/v5/market/history-trades?instId=' + symbol + '&type=1&limit=100&after=' + last, 2); } catch (e) { break; }
+          rows = j.data || [];
+          out = out.concat(rows.map(conv));
+        }
+        return out;
+      },
+      wsOnOpen(ws, symbol) { ws.send(JSON.stringify({ op: 'subscribe', args: [{ channel: 'trades', instId: symbol }] })); },
+      wsParse(m, info) {
+        if (!m || !m.arg || m.arg.channel !== 'trades' || !Array.isArray(m.data)) return null;
+        return m.data.map((x) => ({ id: x.tradeId, p: +x.px, q: +x.sz * info.ctMul, T: +x.ts, buy: x.side === 'buy' }));
+      },
+      async depth(symbol, info) {
+        const j = await fetchJSON(OKX + '/api/v5/market/books-full?instId=' + symbol + '&sz=2000', 2);
+        const d = j.data && j.data[0];
+        if (!d) throw new Error('пустой стакан OKX');
+        const mul = info.ctMul;
+        return { bids: d.bids.map((r) => [r[0], +r[1] * mul]), asks: d.asks.map((r) => [r[0], +r[1] * mul]) };
+      }
+    }
+  };
 
   // ------------------------------------------------------- book utilities
   /** Перевести стакан Binance в сетку корзин относительно mid. */
@@ -351,7 +471,7 @@
       const G = Math.exp(lambda * i);
       const qpm = (c.q > 0 ? c.q : c.v * c.c) / tfMin;
       V = V === null ? Math.max(qpm, 1) : V + aV * (Math.min(qpm, V * 8) - V);
-      const dn = c.v > 0 ? (2 * c.buy - c.v) / c.v : 0;
+      const dn = c.v > 0 && isFinite(c.buy) ? (2 * c.buy - c.v) / c.v : 0;
       F = F + aF * (dn - F);
       const r = c.c > 0 ? (c.h - c.l) / c.c : 0;
       rs = rs === null ? r : rs + aS * (r - rs);
@@ -423,7 +543,7 @@
     const r1 = Math.floor(c.h / rowSize + 1e-9);
     const count = r1 - r0 + 1;
     const rows = [];
-    if (count <= 0 || !(c.v > 0)) return rows;
+    if (count <= 0 || !(c.v > 0) || !isFinite(c.buy)) return rows;   // taker-объём неизвестен — кластеры не выдумываем
     const poc = (c.h + c.l + 2 * c.c) / 4;
     const range = Math.max(c.h - c.l, rowSize);
     const bf = c.v > 0 ? c.buy / c.v : 0.5;
@@ -507,6 +627,9 @@
       this.calF = new Float64Array(2 * NB).fill(1);
       this.coverageStart = Infinity;
       this.lastAggId = 0;
+      this.adapter = MARKETS[this.market].adapter ? VENUE_ADAPTERS[this.market] : null;
+      this._seen = new Set();    // id сделок адаптерных бирж (защита от повторов)
+      this._seq = 0;
       this.wsBuffer = [];
       this.backfillDone = false;
       this.storedZ = new Map();
@@ -735,7 +858,12 @@
 
     // ------------------------------------------------------- trades
     _openTradeStream(gen) {
-      const url = MARKETS[this.market].ws + '/' + this.symbol.toLowerCase() + '@aggTrade';
+      // Binance USD-M разделил WS по маршрутам: aggTrade на /market. Старый адрес пока работает —
+      // если он не отвечает несколько попыток подряд, переключаемся на новый (и обратно).
+      const A = this.adapter;
+      const sym = this.symbol.toLowerCase() + '@aggTrade';
+      const alt = this.market === 'futures' && this.wsRoute === 1;
+      const url = A ? A.wsUrl : alt ? 'wss://fstream.binance.com/market/stream?streams=' + sym : MARKETS[this.market].ws + '/' + sym;
       let ws;
       try {
         ws = new WebSocket(url);
@@ -754,13 +882,31 @@
         this.wsAttempts = 0;
         this.lastWsMsg = Date.now();
         this._status('trades', 'live');
+        if (A) {
+          A.wsOnOpen(ws, this.symbol);
+          if (this.pingTimer) clearInterval(this.pingTimer);
+          const pt = setInterval(() => { if (ws.readyState !== 1) clearInterval(pt); else ws.send(A.wsPing); }, 20000);
+          this.pingTimer = pt;
+        }
         if (reopened && this.backfillDone) this._fillGap(gen);
       };
       ws.onmessage = (ev) => {
         if (gen !== this.gen) return;
         this.lastWsMsg = Date.now();
+        if (A) {
+          let am;
+          try { am = JSON.parse(ev.data); } catch (e) { return; }   // 'pong' — не JSON
+          const list = A.wsParse(am, this.info);
+          if (!list) return;
+          for (const t of list) {
+            if (!this.backfillDone) this.wsBuffer.push(t);
+            else this._ingestAdapter(t, true);
+          }
+          return;
+        }
         let m;
         try { m = JSON.parse(ev.data); } catch (e) { return; }
+        if (m && m.stream && m.data) m = m.data;   // конверт маршрута /market
         if (!m || m.e !== 'aggTrade') return;
         const tr = { a: m.a, p: +m.p, q: +m.q, T: m.T, buy: !m.m };
         if (!this.backfillDone) { this.wsBuffer.push(tr); return; }
@@ -773,6 +919,8 @@
         if (gen !== this.gen) return;
         this._status('trades', 'connecting');
         this.wsAttempts = (this.wsAttempts || 0) + 1;
+        if (this.pingTimer) { clearInterval(this.pingTimer); this.pingTimer = null; }
+        if (this.market === 'futures' && this.wsAttempts % 3 === 0) this.wsRoute = this.wsRoute === 1 ? 0 : 1;
         const delay = Math.min(15000, 500 * Math.pow(2, this.wsAttempts));
         this.wsRetryTimer = setTimeout(() => { if (gen === this.gen) this._openTradeStream(gen); }, delay);
       };
@@ -805,8 +953,32 @@
       this._pollDepth(this.gen);
     }
 
+    /** Сделка адаптерной биржи: дедупликация по id биржи, порядковый номер присваиваем сами. */
+    _ingestAdapter(t, live) {
+      if (this._seen.has(t.id)) return;
+      this._seen.add(t.id);
+      if (this._seen.size > 40000) { let i = 0; for (const k of this._seen) { this._seen.delete(k); if (++i > 10000) break; } }
+      const tr = { a: ++this._seq, p: t.p, q: t.q, T: t.T, buy: t.buy };
+      this.lastAggId = tr.a;
+      this._applyTrade(tr, live);
+    }
+
     /** После переподключения докачиваем сделки, пропущенные за время обрыва. */
     async _fillGap(gen) {
+      if (this.adapter) {
+        this.backfillDone = false;
+        this.wsBuffer = [];
+        let rows = [];
+        try { rows = await this.adapter.recentTrades(this.symbol, this.info); } catch (e) { console.warn('[engine] не удалось докачать сделки:', e); }
+        if (gen !== this.gen) return;
+        const buf = this.wsBuffer;
+        this.wsBuffer = [];
+        this.backfillDone = true;
+        rows.concat(buf).sort((x, y) => x.T - y.T).forEach((t) => { this._noMerge = true; try { this._ingestAdapter(t, false); } finally { this._noMerge = false; } });
+        this._recomputeAll();
+        this.emit('newCandle', this);
+        return;
+      }
       const m = MARKETS[this.market];
       this.backfillDone = false;           // живые сделки временно копятся в буфере
       this.wsBuffer = [];
@@ -840,7 +1012,53 @@
       this.emit('newCandle', this);
     }
 
+
+    /** Бybit / OKX: последние исполнения → кластеры от начала доступной ленты. */
+    async _backfillAdapter(gen) {
+      let rows = [];
+      try {
+        rows = await this.adapter.recentTrades(this.symbol, this.info);
+      } catch (e) {
+        console.warn('[engine] лента сделок недоступна:', e);
+      }
+      if (gen !== this.gen) return;
+      rows.sort((x, y) => x.T - y.T || (String(x.id) < String(y.id) ? -1 : 1));
+      const list = [];
+      for (const t of rows) {
+        if (this._seen.has(t.id)) continue;
+        this._seen.add(t.id);
+        list.push({ a: ++this._seq, p: t.p, q: t.q, T: t.T, buy: t.buy });
+      }
+      if (list.length) {
+        this.coverageStart = list[0].T;
+        for (const c of this.candles) {
+          if (c.t >= this.coverageStart) {
+            c.covered = true;
+            c.clusters = new Map();
+            c.v = 0; c.q = 0; c.buy = 0; c.n = 0;
+            c.ver++;
+          }
+        }
+        for (const tr of list) this._applyTrade(tr, false);
+        this.lastAggId = list[list.length - 1].a;
+      }
+      this.backfillDone = true;
+      const buf = this.wsBuffer;
+      this.wsBuffer = [];
+      buf.sort((x, y) => x.T - y.T);
+      if (!list.length && this.coverageStart === Infinity && buf.length) {
+        this.coverageStart = Math.floor(buf[0].T / this.tfMs) * this.tfMs + this.tfMs;
+      }
+      for (const t of buf) this._ingestAdapter(t, false);
+      if (this.coverageStart === Infinity) {
+        const last = this.candles[this.candles.length - 1];
+        this.coverageStart = last ? last.t + this.tfMs : Date.now();
+      }
+      this._recomputeAll();
+    }
+
     async _backfillTrades(gen) {
+      if (this.adapter) return this._backfillAdapter(gen);
       const m = MARKETS[this.market];
       const base = m.rest + '/aggTrades?symbol=' + this.symbol + '&limit=1000';
       let trades = [];
@@ -1006,7 +1224,7 @@
           bc.v = members.reduce((s, c) => s + c.v, 0);
           bc.q = members.reduce((s, c) => s + c.q, 0);
           bc.n = members.reduce((s, c) => s + c.n, 0);
-          bc.buy = members.reduce((s, c) => s + c.buy, 0);
+          bc.buy = members.reduce((s2, c) => s2 + c.buy, 0);
         }
         reconstructSeries(this.baseline, tfBMs);
       }
@@ -1131,7 +1349,7 @@
       const m = MARKETS[this.market];
       let depth;
       try {
-        depth = await fetchJSON(m.rest + '/depth?symbol=' + this.symbol + '&limit=' + m.depthLimit, 2);
+        depth = this.adapter ? await this.adapter.depth(this.symbol, this.info) : await fetchJSON(m.rest + '/depth?symbol=' + this.symbol + '&limit=' + m.depthLimit, 2);
       } catch (e) {
         if (gen === this.gen) this._status('depth', 'error');
         return;
@@ -1454,29 +1672,33 @@
     futures: { id: 'futures', label: 'Binance фьючерсы', quote: 'USDT', chart: true },
     spot: { id: 'spot', label: 'Binance спот', quote: 'USDT', chart: true },
     coinbase: { id: 'coinbase', label: 'Coinbase спот', quote: 'USDT', chart: false },
-    deribit: { id: 'deribit', label: 'Deribit спот', quote: 'USDT', chart: false }
+    deribit: { id: 'deribit', label: 'Deribit спот', quote: 'USDT', chart: false },
+    bybit: { id: 'bybit', label: 'Bybit фьючерсы', quote: 'USDT', chart: true },
+    okx: { id: 'okx', label: 'OKX свопы', quote: 'USDT', chart: true }
   };
-  const VENUE_LIST = ['futures', 'spot', 'coinbase', 'deribit'];
+  const VENUE_LIST = ['futures', 'spot', 'bybit', 'okx', 'coinbase', 'deribit'];
   const COINBASE_PRODUCTS = ['BTC-USDT', 'ETH-USDT', 'SOL-USDT', 'XRP-USDT', 'DOGE-USDT', 'ADA-USDT', 'LTC-USDT', 'LINK-USDT'];
   const DERIBIT_INSTRUMENTS = ['BTC_USDT', 'ETH_USDT', 'SOL_USDT', 'XRP_USDT'];
 
   /** Базовый актив символа любой площадки (BTCUSDT, BTC-USDT, BTC_USDT → BTC). */
   function assetOf(symbol) {
-    return symbol.replace(/[-_]/g, '').replace(/USDT$/, '');
+    return symbol.replace(/-SWAP$/, '').replace(/[-_]/g, '').replace(/USDT$/, '');
   }
 
   class TickerFeed extends Emitter {
     constructor() {
       super();
-      this.data = { futures: new Map(), spot: new Map(), coinbase: new Map(), deribit: new Map() };
-      this.state = { futures: 'connecting', spot: 'connecting', coinbase: 'connecting', deribit: 'connecting' };
-      this.updatedAt = { futures: 0, spot: 0, coinbase: 0, deribit: 0 };
+      this.data = { futures: new Map(), spot: new Map(), bybit: new Map(), okx: new Map(), coinbase: new Map(), deribit: new Map() };
+      this.state = { futures: 'connecting', spot: 'connecting', bybit: 'connecting', okx: 'connecting', coinbase: 'connecting', deribit: 'connecting' };
+      this.updatedAt = { futures: 0, spot: 0, bybit: 0, okx: 0, coinbase: 0, deribit: 0 };
       this._emitPending = false;
     }
 
     async start() {
       this._openCoinbase();
       this._openDeribit();
+      this._pollRest('bybit', () => this._loadBybit());
+      this._pollRest('okx', () => this._loadOkx());
       await Promise.all(['futures', 'spot'].map((m) => this._loadBinance(m)));
       this._emit();
     }
@@ -1578,6 +1800,36 @@
         this._setState('deribit', 'connecting');
         setTimeout(() => this._openDeribit(), 5000);
       };
+    }
+
+    /** Bybit и OKX: котировки раз в 5 секунд по REST (хватает для списка инструментов). */
+    _pollRest(venue, fn) {
+      const run = async () => {
+        try { await fn(); this._setState(venue, 'live'); this._emit(); } catch (e) { this._setState(venue, 'error'); console.warn('[tickers]', venue, e); }
+      };
+      run();
+      setInterval(() => { if (!document.hidden) run(); }, 5000);
+    }
+
+    async _loadBybit() {
+      const j = await fetchJSON('https://api.bybit.com/v5/market/tickers?category=linear');
+      for (const x of (j.result && j.result.list) || []) {
+        if (!/^[A-Z0-9]+USDT$/.test(x.symbol)) continue;
+        const price = +x.lastPrice;
+        if (!(price > 0)) continue;
+        this._put('bybit', { symbol: x.symbol, price, open: +x.prevPrice24h, change: (+x.price24hPcnt) * 100, volume: +x.turnover24h });
+      }
+    }
+
+    async _loadOkx() {
+      const j = await fetchJSON('https://www.okx.com/api/v5/market/tickers?instType=SWAP');
+      for (const x of j.data || []) {
+        if (!/-USDT-SWAP$/.test(x.instId)) continue;
+        const price = +x.last;
+        const open = +x.open24h;
+        if (!(price > 0)) continue;
+        this._put('okx', { symbol: x.instId, price, open, change: open > 0 ? (price / open - 1) * 100 : 0, volume: (+x.volCcy24h || 0) * price });
+      }
     }
 
     _setState(venue, s) {

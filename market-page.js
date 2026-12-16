@@ -332,8 +332,8 @@
   async function startLiq() {
     if (liqStarted) return; liqStarted = true;
     // Binance USD-M: все символы
-    wsOpen('binance', 'wss://fstream.binance.com/ws/!forceOrder@arr', () => { }, (m) => {
-      const o = m && m.o; if (!o) return;
+    wsOpen('binance', 'wss://fstream.binance.com/market/stream?streams=!forceOrder@arr', () => { }, (m0) => {
+      const m = (m0 && m0.data) || m0; const o = m && m.o; if (!o) return;
       const qty = pnum(o.z) || pnum(o.q); const px = pnum(o.ap) || pnum(o.p);
       addLiq('binance', o.s, o.s.replace(/(USDT|USDC|BUSD)$/, ''), o.S === 'SELL' ? 'long' : 'short', qty * px, px, o.T || m.E || Date.now());
     });
@@ -342,7 +342,7 @@
       const j = await getJSON('https://www.okx.com/api/v5/public/instruments?instType=SWAP');
       for (const i of j.data || []) liq.okxSpec.set(i.instId, { ctVal: pnum(i.ctVal), ctMult: pnum(i.ctMult) || 1, usd: i.ctValCcy === 'USD', base: i.uly ? i.uly.split('-')[0] : i.instId.split('-')[0] });
     } catch (e) { /* без спецификации OKX-события пропускаются */ }
-    wsOpen('okx', 'wss://ws.okx.com:8443/ws/v5/public', (ws) => ws.send(JSON.stringify({ op: 'subscribe', args: [{ channel: 'liquidation-orders', instType: 'SWAP' }] })), (m) => {
+    wsOpen('okx', 'wss://ws.okx.com/ws/v5/public', (ws) => ws.send(JSON.stringify({ op: 'subscribe', args: [{ channel: 'liquidation-orders', instType: 'SWAP' }] })), (m) => {
       if (!m.data) return;
       for (const d of m.data) {
         const sp = liq.okxSpec.get(d.instId); if (!sp || !sp.ctVal) continue;

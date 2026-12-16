@@ -1,7 +1,7 @@
 """Постоянный сбор ликвидаций по рынку (Binance USD-M, OKX, Bybit) на сервере.
 
 Источники и их неполнота (как в FlowLens, docs/FORMULAS.md → «Ликвидации по рынку»):
-  Binance  !forceOrder@arr — не больше одной ликвидации в секунду на символ → суммы занижены.
+  Binance  !forceOrder@arr (маршрут /market после обновления WS Binance) — не больше одной ликвидации в секунду на символ → суммы занижены.
   OKX      liquidation-orders, все свопы; размер в контрактах × ctVal × ctMult
            (обратные свопы: ctVal в USD). Без спецификации контракта событие пропускается.
   Bybit    liquidation.{symbol} для 50 самых торгуемых USDT-фьючерсов; side Buy = ликвидирован лонг.
@@ -71,7 +71,7 @@ class LiqCollector:
         threading.Thread(target=self._flush_loop, name='liq-flush', daemon=True).start()
 
     def _boot(self):
-        self.ws['binance'] = WSClient('liq-binance', 'wss://fstream.binance.com/ws/!forceOrder@arr', on_message=self._on_binance)
+        self.ws['binance'] = WSClient('liq-binance', 'wss://fstream.binance.com/market/stream?streams=!forceOrder@arr', on_message=self._on_binance)
         self.ws['binance'].start()
         try:
             for i in _get('https://www.okx.com/api/v5/public/instruments?instType=SWAP').get('data', []):
@@ -81,7 +81,7 @@ class LiqCollector:
 
         def okx_open(ws):
             ws.send(json.dumps({'op': 'subscribe', 'args': [{'channel': 'liquidation-orders', 'instType': 'SWAP'}]}))
-        self.ws['okx'] = WSClient('liq-okx', 'wss://ws.okx.com:8443/ws/v5/public', on_open=okx_open, on_message=self._on_okx, app_ping='ping')
+        self.ws['okx'] = WSClient('liq-okx', 'wss://ws.okx.com/ws/v5/public', on_open=okx_open, on_message=self._on_okx, app_ping='ping')
         self.ws['okx'].start()
         syms = ['BTCUSDT', 'ETHUSDT', 'SOLUSDT', 'XRPUSDT', 'DOGEUSDT']
         try:
@@ -100,6 +100,7 @@ class LiqCollector:
     # ------------------------------------------------------------ разбор
     def _on_binance(self, text):
         d = json.loads(text)
+        d = d.get('data') or d     # конверт {stream, data} маршрута /market
         o = d.get('o') or {}
         qty = _f(o.get('z')) or _f(o.get('q'))
         px = _f(o.get('ap')) or _f(o.get('p'))

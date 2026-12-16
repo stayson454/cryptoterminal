@@ -71,10 +71,10 @@
     watch: {
       mode: 'venues',
       favOnly: true,
-      favorites: ['futures:BTCUSDT', 'futures:ETHUSDT', 'spot:BTCUSDT', 'spot:ETHUSDT', 'coinbase:BTC-USDT', 'deribit:BTC_USDT'],
+      favorites: ['futures:BTCUSDT', 'futures:ETHUSDT', 'spot:BTCUSDT', 'spot:ETHUSDT', 'bybit:BTCUSDT', 'bybit:ETHUSDT', 'okx:BTC-USDT-SWAP', 'okx:ETH-USDT-SWAP', 'coinbase:BTC-USDT', 'deribit:BTC_USDT'],
       sort: { key: 'volume', dir: -1 },
       collapsed: {},
-      venues: { futures: true, spot: true, coinbase: true, deribit: true },
+      venues: { futures: true, spot: true, bybit: true, okx: true, coinbase: true, deribit: true },
       minVol: 0
     },
     alerts: [],
@@ -92,6 +92,11 @@
       if (out.dock.view !== 'instruments' && out.dock.view !== 'access') out.dock.view = 'instruments';
       out.watch = Object.assign(defaults().watch, s.watch || {});
       out.watch.venues = Object.assign(defaults().watch.venues, (s.watch && s.watch.venues) || {});
+      // миграция: у прежних пользователей добавляем Bybit и OKX в избранное один раз
+      if (!out.watch.bybitOkxAdded) {
+        out.watch.favorites = (out.watch.favorites || []).concat(['bybit:BTCUSDT', 'bybit:ETHUSDT', 'okx:BTC-USDT-SWAP', 'okx:ETH-USDT-SWAP'].filter((x) => !(out.watch.favorites || []).includes(x)));
+        out.watch.bybitOkxAdded = true;
+      }
       if (!Array.isArray(out.tabs) || !out.tabs.length) out.tabs = [newTab()];
       for (const t of out.tabs) {
         if (!Array.isArray(t.cells) || !t.cells.length) t.cells = [newCell()];
@@ -372,7 +377,7 @@
         : '<i style="background:var(--color-down)"></i><i style="background:var(--color-up)"></i>';
       this.syncLayerUI(layers, heatAlpha, c);
       this.q('zone').textContent = state.tz === 'utc' ? 'UTC' : 'Местное';
-      this.q('celltitle').textContent = c.symbol + ' · ' + (c.market === 'spot' ? 'спот' : 'фьючерсы') + ' · ' + D.TF_LABEL[c.tf];
+      this.q('celltitle').textContent = c.symbol + ' · ' + (c.market === 'spot' ? 'спот' : c.market === 'okx' ? 'OKX своп' : c.market === 'bybit' ? 'Bybit' : 'фьючерсы') + ' · ' + D.TF_LABEL[c.tf];
     }
 
     /** Переключатели слоёв и легенда: что именно показывает каждый слой. */
@@ -1083,7 +1088,7 @@
       if (!row) return;
       const venue = row.dataset.venue;
       if (!D.VENUES[venue].chart) {
-        toast(D.VENUES[venue].label + ': только живая котировка. График с кластерами и стаканом строится по данным Binance.');
+        toast(D.VENUES[venue].label + ': только живая котировка. График с кластерами и стаканом строится по Binance, Bybit и OKX.');
         return;
       }
       const c = cellState();
