@@ -28,6 +28,7 @@
     { id: 'chart', label: 'График', note: 'на графике' },
     { id: 'book', label: 'Стакан', note: 'среднее за свечу · depth Binance' },
     { id: 'flow', label: 'Поток', note: 'по выбранной паре · сделки Binance' },
+    { id: 'deriv', label: 'Деривативы', note: 'Binance USD-M · REST' },
     { id: 'classic', label: 'Классика', note: 'в браузере' }
   ];
 
@@ -93,6 +94,46 @@
 
   function windowMs(w) {
     return { '1d': 864e5, '3d': 3 * 864e5, '7d': 7 * 864e5, '14d': 14 * 864e5 }[w] || 864e5;
+  }
+
+
+  // ------------------------------------------------ деривативы Binance USD-M
+  // Открытый интерес и funding грузятся по REST; значения «—», пока данных нет
+  // (спот и другие площадки их не имеют) — не нули.
+  const DERIV = new Map();
+  const OI_PERIOD = { 60000: '5m', 300000: '5m', 900000: '15m', 3600000: '1h', 14400000: '4h' };
+  function derivData(r, kind) {
+    const e = r.engine;
+    if (!e || e.market !== 'futures') return { pts: null, note: 'только Binance фьючерсы' };
+    const per = OI_PERIOD[e.tfMs] || '5m';
+    const key = kind + '|' + e.symbol + '|' + (kind === 'oi' ? per : '');
+    let ent = DERIV.get(key);
+    if (!ent) { ent = { pts: null, ver: 0, ts: 0, busy: false, err: null, rs: new Set() }; DERIV.set(key, ent); }
+    ent.rs.add(r);
+    if (!ent.busy && Date.now() - ent.ts > 300000) {
+      ent.busy = true; ent.ts = Date.now();
+      const url = kind === 'oi'
+        ? 'https://fapi.binance.com/futures/data/openInterestHist?symbol=' + e.symbol + '&period=' + per + '&limit=500'
+        : 'https://fapi.binance.com/fapi/v1/fundingRate?symbol=' + e.symbol + '&limit=1000';
+      fetch(url).then((x) => { if (!x.ok) throw new Error('HTTP ' + x.status); return x.json(); }).then((j) => {
+        ent.pts = j.map((x) => kind === 'oi' ? { t: +x.timestamp, v: parseFloat(x.sumOpenInterestValue), q: parseFloat(x.sumOpenInterest) } : { t: +x.fundingTime, v: parseFloat(x.fundingRate) * 100 })
+          .filter((x) => isFinite(x.v)).sort((a, b) => a.t - b.t);
+        ent.err = null;
+      }).catch((er) => { ent.err = er.message; }).then(() => { ent.busy = false; ent.ver++; ent.rs.forEach((x) => x.requestDraw(true)); });
+    }
+    return { pts: ent.pts, ver: ent.ver, err: ent.err };
+  }
+  /** Значение на каждую свечу: последняя точка не позже конца свечи; до первой точки — NaN. */
+  function alignDeriv(cs, tfMs, pts, field) {
+    const out = new Float64Array(cs.length).fill(NaN);
+    if (!pts || !pts.length) return out;
+    let j = -1;
+    for (let i = 0; i < cs.length; i++) {
+      const end = cs[i].t + tfMs;
+      while (j + 1 < pts.length && pts[j + 1].t <= end) j++;
+      if (j >= 0 && end - pts[j].t < 9 * 3600e3) out[i] = pts[j][field || 'v'];
+    }
+    return out;
   }
 
   // --------------------------------------------------------- definitions
@@ -554,6 +595,58 @@
       }
     },
 
+
+    // ========================================================= derivatives
+    oi: {
+      cat: 'deriv', kind: 'pane', height: 84,
+      name: 'Открытый интерес',
+      desc: 'Binance USD-M, номинал в $ · history 30 дней',
+      defaults: {},
+      settings: [],
+      title() { return 'Открытый интерес, $'; },
+      cacheKey(r) { const d = derivData(r, 'oi'); return 'oi' + (d.ver || 0); },
+      series(r) {
+        const d = derivData(r, 'oi');
+        const cs = r.candles();
+        return { v: alignDeriv(cs, r.engine.tfMs, d.pts, 'v'), note: d.note, err: d.err, has: !!d.pts };
+      },
+      range(r, inst, s, i0, i1) { return minmax([s.v], i0, i1); },
+      fmtAxis(v) { return short(v); },
+      draw(r, ctx, pane, inst, s, i0, i1, yOf) {
+        r.line(ctx, i0, i1, s.v, yOf, r.rgba(r.C.s1, 0.95), 1.5);
+        if (!s.has) { ctx.fillStyle = r.rgba(r.C.faint, 0.9); ctx.font = '11px sans-serif'; ctx.fillText(s.note || (s.err ? 'нет данных: ' + s.err : 'загрузка…'), 12, pane.h / 2); }
+      },
+      legend(r, inst, s, i) {
+        const v = s.v[i]; const p = i > 0 ? s.v[i - 1] : NaN;
+        const d = isFinite(v) && isFinite(p) && p ? (v / p - 1) * 100 : NaN;
+        return { vals: val(v, (x) => short(x) + ' $') + ' изм. ' + val(d, (x) => signedFmt(x, (y) => num(y, 2)) + ' %', true) };
+      }
+    },
+
+    funding: {
+      cat: 'deriv', kind: 'pane', height: 72,
+      name: 'Funding',
+      desc: 'Binance USD-M · ставка за 8 ч, %',
+      defaults: {},
+      settings: [],
+      title() { return 'Funding, % за 8 ч'; },
+      cacheKey(r) { const d = derivData(r, 'funding'); return 'f' + (d.ver || 0); },
+      series(r) {
+        const d = derivData(r, 'funding');
+        return { v: alignDeriv(r.candles(), r.engine.tfMs, d.pts, 'v'), note: d.note, err: d.err, has: !!d.pts };
+      },
+      range(r, inst, s, i0, i1) { const [a, b] = minmax([s.v], i0, i1); const m = Math.max(Math.abs(a), Math.abs(b), 0.01); return [-m, m]; },
+      fmtAxis(v) { return num(v, 3); },
+      draw(r, ctx, pane, inst, s, i0, i1, yOf) {
+        r.zero(ctx, yOf(0));
+        r.hist(ctx, i0, i1, s.v, yOf, yOf(0), (i, x) => r.rgba(x >= 0 ? r.C.deltaPos : r.C.deltaNeg, 0.8));
+        if (!s.has) { ctx.fillStyle = r.rgba(r.C.faint, 0.9); ctx.font = '11px sans-serif'; ctx.fillText(s.note || (s.err ? 'нет данных: ' + s.err : 'загрузка…'), 12, pane.h / 2); }
+      },
+      legend(r, inst, s, i) {
+        return { vals: val(s.v[i], (x) => signedFmt(x, (y) => num(y, 4)) + ' %', true) };
+      }
+    },
+
     // ========================================================== classic
     rsi: {
       cat: 'classic', kind: 'pane', height: 84,
@@ -653,7 +746,7 @@
     }
   };
 
-  const ORDER = ['profile', 'zscore', 'depth', 'imbHeat', 'imbDyn', 'dom', 'zbands', 'dmi', 'smf', 'cvd', 'rsi', 'macd'];
+  const ORDER = ['profile', 'zscore', 'depth', 'imbHeat', 'imbDyn', 'dom', 'zbands', 'dmi', 'smf', 'cvd', 'oi', 'funding', 'rsi', 'macd'];
 
   let uidSeq = 0;
   function create(type, params) {

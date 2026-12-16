@@ -515,6 +515,8 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         if u.path.startswith('/api/'):
             q = {k: v[0] for k, v in urllib.parse.parse_qs(u.query).items()}
             try:
+                if u.path == '/api/calendar':
+                    return self._json(calendar_get())
                 if u.path == '/api/margin/status':
                     return self._json(COLLECTOR.status())
                 if u.path == '/api/margin/table':
@@ -533,6 +535,32 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         if os.path.basename(u.path) == 'config.local.json' or u.path.startswith('/data/') or u.path.startswith('/.git'):
             return self._json({'error': 'forbidden'}, 403)
         return super().do_GET()
+
+
+_CAL = {'ts': 0, 'fetched': 0, 'events': None}
+_CAL_LOCK = threading.Lock()
+CAL_URL = 'https://nfs.faireconomy.media/ff_calendar_thisweek.json'
+
+
+def calendar_get():
+    """Календарь Forex Factory (текущая неделя). Кэш 10 минут; при сбое — последняя удачная копия."""
+    with _CAL_LOCK:
+        now = time.time()
+        if _CAL['events'] is not None and now - _CAL['ts'] < 600:
+            return {'events': _CAL['events'], 'fetched': _CAL['fetched'], 'stale': False}
+        try:
+            req = urllib.request.Request(CAL_URL, headers={'User-Agent': 'CryptoTerminal/1.0'})
+            with urllib.request.urlopen(req, timeout=15) as r:
+                ev = json.loads(r.read().decode('utf-8'))
+            _CAL.update(ts=now, fetched=now, events=[
+                {'title': e.get('title'), 'country': e.get('country'), 'date': e.get('date'), 'impact': e.get('impact'),
+                 'forecast': e.get('forecast'), 'previous': e.get('previous')} for e in ev])
+            return {'events': _CAL['events'], 'fetched': _CAL['fetched'], 'stale': False}
+        except Exception as ex:  # noqa: BLE001
+            _CAL['ts'] = now - 540  # повтор через минуту, не чаще
+            if _CAL['events'] is not None:
+                return {'events': _CAL['events'], 'fetched': _CAL['fetched'], 'stale': True}
+            return {'error': 'источник календаря недоступен: %s' % ex}
 
 
 def clean(o):

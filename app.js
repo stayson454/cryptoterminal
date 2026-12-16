@@ -494,7 +494,7 @@
     const m = D.MARKETS[c.market];
     $('#title-symbol').textContent = c.symbol;
     $('#title-market').textContent = m.label;
-    if (document.body.getAttribute('data-route') !== 'margin') document.title = c.symbol + ' · ' + m.label + ' — график — CryptoTerminal';
+    if (document.body.getAttribute('data-route') === 'chart') document.title = c.symbol + ' · ' + m.label + ' — график — CryptoTerminal';
     if (v) {
       const idx = c.detail[c.market + ':' + c.symbol + ':' + c.tf];
       if (idx !== undefined) $('#detail-range').value = String(idx);
@@ -588,6 +588,7 @@
     $$('.ct-rail-link').forEach((a) => a.addEventListener('click', () => {
       const r = a.dataset.rail;
       if (r === 'margin') { location.hash = '#/margin'; return; }
+      if (r === 'market') { location.hash = '#/market'; return; }
       state.dock.open = true;
       state.dock.view = r === 'access' ? 'access' : 'instruments';
       save();
@@ -601,15 +602,23 @@
 
   // ================================================================ routes
   function applyRoute() {
-    const route = location.hash === '#/margin' ? 'margin' : 'chart';
+    const route = location.hash === '#/margin' ? 'margin' : location.hash === '#/market' ? 'market' : 'chart';
     document.body.setAttribute('data-route', route);
     $('#page-margin').hidden = route !== 'margin';
+    $('#page-market').hidden = route !== 'market';
     if (route === 'margin') {
       ['ind-pop', 'filter-pop'].forEach(closePop);
+      window.CTMarket.hide();
       window.CTMargin.show();
       document.title = 'Маржа Binance — CryptoTerminal';
+    } else if (route === 'market') {
+      ['ind-pop', 'filter-pop'].forEach(closePop);
+      window.CTMargin.hide();
+      window.CTMarket.show();
+      document.title = 'Контекст рынка — CryptoTerminal';
     } else {
       window.CTMargin.hide();
+      window.CTMarket.hide();
       syncHeader();
     }
     syncRail();
@@ -621,6 +630,7 @@
       const r = a.dataset.rail;
       let cur;
       if (r === 'margin') cur = route === 'margin';
+      else if (r === 'market') cur = route === 'market';
       else if (r === 'access') cur = route === 'chart' && state.dock.open && state.dock.view === 'access';
       else cur = route === 'chart' && !(state.dock.open && state.dock.view === 'access');
       if (cur) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current');
@@ -907,7 +917,7 @@
     $('#dock-title').textContent = view === 'instruments' ? 'Инструменты' : 'Мой доступ';
     $$('[data-watch-mode]').forEach((b) => b.setAttribute('aria-pressed', b.dataset.watchMode === state.watch.mode ? 'true' : 'false'));
     syncRail();
-    if (document.body.getAttribute('data-route') !== 'margin') syncHeader();
+    if (document.body.getAttribute('data-route') === 'chart') syncHeader();
     updateDockDynamic();
   }
 
@@ -1382,7 +1392,18 @@
     window.StorageDB.open().then(() => window.StorageDB.prune()).catch(() => {});
     tickers.start().catch((e) => console.warn(e));
     startHealthChecks();
-    window.CTApp = { get state() { return state; }, views, tickers };
+    window.CTApp = {
+      get state() { return state; }, views, tickers,
+      /** Открыть график Binance USD-M по символу (из скринера). */
+      openChart(symbol) {
+        const c = cellState();
+        c.market = 'futures'; c.symbol = symbol;
+        save();
+        location.hash = '#/chart';
+        reloadActive();
+        renderTickers();
+      }
+    };
   }
 
   init();

@@ -629,7 +629,7 @@
     _series(inst) {
       const def = global.CTIndicators.DEFS[inst.type];
       const cs = this._candles();
-      const key = (this.engine ? this.engine.version : 0) + '|' + cs.length + '|' + JSON.stringify(inst.params) + '|' + this.opt.baseAsset + '|' + (this.engine ? this.engine.base : '');
+      const key = (this.engine ? this.engine.version : 0) + '|' + cs.length + '|' + JSON.stringify(inst.params) + '|' + this.opt.baseAsset + '|' + (this.engine ? this.engine.base : '') + '|' + (def.cacheKey ? def.cacheKey(this, inst) : '');
       if (!inst._cache || inst._cache.key !== key) inst._cache = { key, s: def.series(this, inst) };
       return inst._cache.s;
     }
