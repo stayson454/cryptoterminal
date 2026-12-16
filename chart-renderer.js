@@ -1130,32 +1130,41 @@
       const e = this.engine;
       const all = e && e.bigOrders;
       if (!all || !all.length) return;
-      // порог «авто»: верхние 20 % загруженных заявок по сумме, но не меньше 100 тыс.
-      const sorted = all.map((o) => o.notional).sort((a, b) => a - b);
-      const thr = Math.max(100000, sorted[Math.floor(sorted.length * 0.8)] || 0);
-      const vis = [];
-      let mx = 0;
+      // как у inchart: один круг на свечу, сторону и ценовой уровень (сумма заявок), а не по кружку на каждую заявку
+      const tf = e.tfMs || 60000;
+      const rowPx = 16;
+      const agg = new Map();
       for (const o of all) {
-        if (o.notional < thr) continue;
+        if (o.notional < 100000) continue;
         const x = this._tx(o.t);
         if (x < -20 || x > this.plotW + 20) continue;
         const y = this.yOf(o.price);
         if (y < -20 || y > this.mainH + 20) continue;
-        vis.push({ o, x, y });
-        if (o.notional > mx) mx = o.notional;
+        const k = Math.floor(o.t / tf) + '|' + (o.buy ? 1 : 0) + '|' + Math.round(y / rowPx);
+        let g = agg.get(k);
+        if (!g) { g = { buy: o.buy, n: 0, pn: 0, t: o.t }; agg.set(k, g); }
+        g.n += o.notional; g.pn += o.price * o.notional; g.t = Math.max(g.t, o.t);
       }
+      let vis = [...agg.values()].map((g) => { const price = g.pn / g.n; return { o: { notional: g.n, buy: g.buy }, x: this._tx(g.t - (g.t % tf) + tf / 2), y: this.yOf(price) }; });
       if (!vis.length) return;
+      // порог «авто»: верхние 30 % суммарных кругов, но не меньше 250 тыс.
+      const sorted = vis.map((v) => v.o.notional).sort((a, b) => a - b);
+      const thr = Math.max(250000, sorted[Math.floor(sorted.length * 0.7)] || 0);
+      vis = vis.filter((v) => v.o.notional >= thr);
+      if (!vis.length) return;
+      const mx = Math.max.apply(null, vis.map((v) => v.o.notional));
+      const maxR = Math.max(6, Math.min(14, this.barW * 0.9));
       ctx.save();
       ctx.font = '10px ' + (this.C && this.C.mono ? this.C.mono : 'monospace');
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
-      vis.sort((a, b) => b.o.notional - a.o.notional);   // крупные первыми: подпись получает самый большой из соседей
+      vis.sort((a, b) => b.o.notional - a.o.notional);
       const labelled = [];
       for (const v of vis) {
-        const r = 3 + 10 * Math.sqrt(v.o.notional / mx);
-        const col = v.o.buy ? '#2aa9c9' : '#f08a3c';   // покупка — бирюзовый, продажа — оранжевый (не путать с цветом свечей)
-        ctx.fillStyle = this.rgba(col, 0.3);
-        ctx.strokeStyle = this.rgba(col, 0.9);
+        const r = 3 + (maxR - 3) * Math.sqrt(v.o.notional / mx);
+        const col = v.o.buy ? [42, 169, 201] : [240, 138, 60];   // покупка — голубой, продажа — оранжевый
+        ctx.fillStyle = this.rgba(col, 0.32);
+        ctx.strokeStyle = this.rgba(col, 0.95);
         ctx.lineWidth = 1.2;
         ctx.beginPath();
         ctx.arc(v.x, v.y, r, 0, Math.PI * 2);
@@ -1163,7 +1172,7 @@
         ctx.stroke();
         if (r > 9 && !labelled.some((q) => Math.abs(q.x - v.x) < 38 && Math.abs(q.y - v.y) < 14)) {
           labelled.push(v);
-          ctx.fillStyle = this.rgba(this.C.text || '#ffffff', 0.95);
+          ctx.fillStyle = 'rgba(235,242,250,0.95)';
           ctx.fillText(fmtCompact(v.o.notional), v.x, v.y);
         }
       }
