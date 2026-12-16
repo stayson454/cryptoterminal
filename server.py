@@ -37,6 +37,9 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
+from hlwhales import HlWhales
+from liqcollector import LiqCollector
+
 ROOT = os.path.dirname(os.path.abspath(__file__))
 CONFIG_PATH = os.path.join(ROOT, 'config.local.json')
 DATA_DIR = os.path.join(ROOT, 'data')
@@ -515,6 +518,10 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         if u.path.startswith('/api/'):
             q = {k: v[0] for k, v in urllib.parse.parse_qs(u.query).items()}
             try:
+                if u.path == '/api/hl':
+                    return self._json(clean(HL.snapshot()))
+                if u.path == '/api/liq':
+                    return self._json(LIQ.snapshot(float(q.get('hours', 48))))
                 if u.path == '/api/calendar':
                     return self._json(calendar_get())
                 if u.path == '/api/margin/status':
@@ -540,6 +547,10 @@ class Handler(http.server.SimpleHTTPRequestHandler):
 _CAL = {'ts': 0, 'fetched': 0, 'events': None}
 _CAL_LOCK = threading.Lock()
 CAL_URL = 'https://nfs.faireconomy.media/ff_calendar_thisweek.json'
+
+
+LIQ = None
+HL = None
 
 
 def calendar_get():
@@ -597,6 +608,12 @@ def main():
     else:
         print('[margin] ключ не задан — страница «Маржа» работает на публичных ставках Binance')
     threading.Thread(target=COLLECTOR.run, daemon=True).start()
+    global LIQ
+    LIQ = LiqCollector(DATA_DIR)
+    LIQ.start()
+    global HL
+    HL = HlWhales()
+    HL.start()
     srv = Server((args.host, args.port), Handler)
     print('CryptoTerminal: http://%s:%d' % (args.host, args.port))
     try:

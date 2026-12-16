@@ -674,6 +674,9 @@
         if (this.opt.view === 'footprint') this._drawFootprint(ctx, i0, i1);
         else this._drawProfiles(ctx, i0, i1);
       }
+      if (L.liqmap) this._drawLiqMap(ctx);
+      if (L.walls !== false) this._drawWalls(ctx);
+      if (L.big !== false) this._drawBigOrders(ctx);
       this._drawLastPriceLine(ctx);
       ctx.restore();
 
@@ -1058,6 +1061,145 @@
           }
         }
       }
+    }
+
+
+    // ------------------------------------------------ события: крупные заявки и стенки
+    _tx(t) {
+      const cs = this._candles();
+      if (!cs.length) return NaN;
+      return this.xOf((t - cs[0].t) / this.engine.tfMs - 0.5);
+    }
+
+    _drawBigOrders(ctx) {
+      const e = this.engine;
+      const all = e && e.bigOrders;
+      if (!all || !all.length) return;
+      // порог «авто»: верхние 20 % загруженных заявок по сумме, но не меньше 100 тыс.
+      const sorted = all.map((o) => o.notional).sort((a, b) => a - b);
+      const thr = Math.max(100000, sorted[Math.floor(sorted.length * 0.8)] || 0);
+      const vis = [];
+      let mx = 0;
+      for (const o of all) {
+        if (o.notional < thr) continue;
+        const x = this._tx(o.t);
+        if (x < -20 || x > this.plotW + 20) continue;
+        const y = this.yOf(o.price);
+        if (y < -20 || y > this.mainH + 20) continue;
+        vis.push({ o, x, y });
+        if (o.notional > mx) mx = o.notional;
+      }
+      if (!vis.length) return;
+      ctx.save();
+      ctx.font = '10px ' + (this.C && this.C.mono ? this.C.mono : 'monospace');
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      for (const v of vis) {
+        const r = 3 + 10 * Math.sqrt(v.o.notional / mx);
+        const col = v.o.buy ? this.C.up : this.C.down;
+        ctx.fillStyle = this.rgba(col, 0.32);
+        ctx.strokeStyle = this.rgba(col, 0.95);
+        ctx.lineWidth = 1.2;
+        ctx.beginPath();
+        ctx.arc(v.x, v.y, r, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+        if (r > 9) {
+          ctx.fillStyle = this.rgba(this.C.text || '#ffffff', 0.95);
+          ctx.fillText(fmtCompact(v.o.notional), v.x, v.y);
+        }
+      }
+      ctx.restore();
+    }
+
+    _drawLiqMap(ctx) {
+      const e = this.engine;
+      if (!e || e.market !== 'futures' || !global.CTLiqMap) return;
+      const st = global.CTLiqMap.get(e.symbol, () => this.requestDraw(true));
+      ctx.save();
+      ctx.font = '10px ' + (this.C && this.C.mono ? this.C.mono : 'monospace');
+      if (st.state !== 'ready') {
+        ctx.fillStyle = this.rgba(this.C.faint, 0.9);
+        ctx.textAlign = 'left';
+        ctx.fillText(st.state === 'error' ? 'Ликвидации (оценка): ' + st.err : 'Ликвидации (оценка): расчёт по истории открытого интереса…', 12, this.mainH - 10);
+        ctx.restore();
+        return;
+      }
+      const r = st.res;
+      const mx = r.streaks.length ? r.streaks[0].notional : 1;
+      for (const s of r.streaks) {
+        const y = Math.round(this.yOf(s.price)) + 0.5;
+        if (y < 0 || y > this.mainH) continue;
+        let x0 = this._tx(s.tOpen);
+        let x1 = s.tEnd === null ? this.plotW : this._tx(s.tEnd);
+        if (x1 < 0 || x0 > this.plotW) continue;
+        x0 = Math.max(0, x0); x1 = Math.min(this.plotW, x1);
+        const col = s.side === 'long' ? this.C.down : this.C.up;
+        ctx.strokeStyle = this.rgba(col, 0.10 + 0.55 * Math.sqrt(s.notional / mx));
+        ctx.lineWidth = 1.5;
+        ctx.beginPath(); ctx.moveTo(x0, y); ctx.lineTo(x1, y); ctx.stroke();
+      }
+      ctx.textAlign = 'right';
+      ctx.textBaseline = 'bottom';
+      for (const k of r.key) {
+        const y = Math.round(this.yOf(k.price)) + 0.5;
+        if (y < 0 || y > this.mainH) continue;
+        const col = k.side === 'long' ? this.C.down : this.C.up;
+        ctx.strokeStyle = this.rgba(col, 0.85);
+        ctx.setLineDash([6, 4]);
+        ctx.lineWidth = 1;
+        ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(this.plotW, y); ctx.stroke();
+        ctx.setLineDash([]);
+        ctx.fillStyle = this.rgba(col, 1);
+        ctx.fillText('≈ ' + fmtCompact(k.notional) + ' $ · ' + (k.dist >= 0 ? '+' : '−') + Math.abs(k.dist).toFixed(1) + ' % (оценка)', this.plotW - 4, y - 2);
+      }
+      ctx.restore();
+    }
+
+    _drawWalls(ctx) {
+      const e = this.engine;
+      if (!e || !e.walls) return;
+      const now = Date.now();
+      const act = Array.from(e.activeWalls ? e.activeWalls.values() : []).filter((w) => w.tLast - w.t0 >= 30000);
+      const ended = e.walls.filter((w) => w.t1 - w.t0 >= 120000);
+      // порог «авто» для завершённых: крупнее медианы загруженных
+      const med = ended.length ? ended.map((w) => w.max).sort((a, b) => a - b)[Math.floor(ended.length / 2)] : 0;
+      const list = [];
+      let mx = 0;
+      for (const w of ended) { if (w.max < med) continue; list.push({ w, t0: w.t0, t1: w.t1, active: false }); mx = Math.max(mx, w.max); }
+      for (const w of act) { list.push({ w, t0: w.t0, t1: now, active: true }); mx = Math.max(mx, w.max); }
+      if (!list.length) return;
+      ctx.save();
+      ctx.font = '10px ' + (this.C && this.C.mono ? this.C.mono : 'monospace');
+      ctx.textBaseline = 'bottom';
+      for (const it of list) {
+        const w = it.w;
+        const y = Math.round(this.yOf(w.price)) + 0.5;
+        if (y < -4 || y > this.mainH + 4) continue;
+        let x0 = this._tx(it.t0);
+        let x1 = this._tx(it.t1);
+        if (x1 < 0 || x0 > this.plotW) continue;
+        x0 = Math.max(x0, 0); x1 = Math.min(x1, this.plotW);
+        const col = w.side === 'bid' ? this.C.up : this.C.down;
+        ctx.strokeStyle = this.rgba(col, it.active ? 0.9 : 0.65);
+        ctx.lineWidth = 1 + 3 * Math.sqrt(w.max / mx);
+        ctx.setLineDash(!it.active && w.reason === 'pulled' ? [5, 3] : []);
+        ctx.beginPath();
+        ctx.moveTo(x0, y);
+        ctx.lineTo(x1, y);
+        ctx.stroke();
+        ctx.setLineDash([]);
+        if (it.active) {
+          ctx.textAlign = 'right';
+          ctx.fillStyle = this.rgba(col, 1);
+          ctx.fillText('стоит ' + fmtCompact(w.cur) + ' $', this.plotW - 4, y - 2);
+        } else if (x1 - x0 > 60) {
+          ctx.textAlign = 'left';
+          ctx.fillStyle = this.rgba(col, 0.85);
+          ctx.fillText(fmtCompact(w.max) + ' $ · ' + ({ eaten: 'съедена', pulled: 'снята', out: 'ушла из диапазона', gap: 'разрыв данных' }[w.reason] || ''), x0 + 4, y - 2);
+        }
+      }
+      ctx.restore();
     }
 
     _drawLastPriceLine(ctx) {

@@ -70,6 +70,14 @@
   const BACKFILL_PAGES = 16;
   const LOGSTEP = Math.log(1 + BUCKET_PCT / 100);
   const MINUTE = 60e3;
+  const BIG_STORE_USD = 100000;    // храним заявки от этой суммы, на графике фильтруем
+  const WALL_MIN_USD = 250000;     // нижний порог стенки (дальше — 2,5 × P90 бакетов)
+  function niceStep(raw, tick) {
+    const e = Math.pow(10, Math.floor(Math.log10(Math.max(raw, 1e-12))));
+    let best = e;
+    for (const m of [1, 2, 5, 10]) if (Math.abs(m * e - raw) < Math.abs(best - raw)) best = m * e;
+    return Math.max(best, tick);
+  }
   const FETCH_TIMEOUT_MS = 15000;   // зависший запрос обрывается и повторяется
   const WS_SILENCE_MS = 45000;      // поток сделок молчит дольше — переподключаем
   const Z_SMOOTH_MIN = 60;          // сглаживание полос стакана во времени для Z (минуты)
@@ -489,6 +497,12 @@
       this.realMinutes = [];
       this.acc = null;
       this.lastBook = null;
+      this.bigOrders = [];       // крупные рыночные заявки (сведённые исполнения одного тейкера)
+      this._bigOpen = null;
+      this._noMerge = false;
+      this.walls = [];           // завершённые стенки стакана
+      this.activeWalls = new Map();
+      this._wallLastSample = 0;
       this.cal = new Float64Array(2 * NB);
       this.calF = new Float64Array(2 * NB).fill(1);
       this.coverageStart = Infinity;
@@ -804,7 +818,8 @@
           for (const t of rows) {
             if (t.a <= this.lastAggId) continue;
             this.lastAggId = t.a;
-            this._applyTrade({ a: t.a, p: +t.p, q: +t.q, T: t.T, buy: !t.m }, false);
+            this._noMerge = true;
+            try { this._applyTrade({ a: t.a, p: +t.p, q: +t.q, T: t.T, buy: !t.m }, false); } finally { this._noMerge = false; }
           }
           if (rows.length < 1000) break;
         }
@@ -930,6 +945,7 @@
       }
       if (this.candles.length > MAX_CANDLES) this.candles.splice(0, this.candles.length - MAX_CANDLES);
       this._addTradeToCandle(last, tr);
+      if (!this._noMerge) this._mergeBig(tr);
       this.lastPrice = tr.p;
       if (live) {
         if (newCandle) {
@@ -1002,6 +1018,104 @@
       this.db.putZScores(this.market, this.symbol, this.tf, this.base, [rec]).catch(() => {});
     }
 
+
+    // ---------------------------------------------- крупные рыночные заявки
+    /** Исполнения с одним временем и стороной агрессора = одна заявка тейкера (эвристика, см. FORMULAS FlowLens). */
+    _mergeBig(tr) {
+      const o = this._bigOpen;
+      if (o && o.T === tr.T && o.buy === tr.buy) {
+        o.q += tr.q; o.n += tr.q * tr.p; o.fills++;
+        if (tr.p < o.pmin) o.pmin = tr.p;
+        if (tr.p > o.pmax) o.pmax = tr.p;
+        o.seen = Date.now();
+        return;
+      }
+      this._closeBig();
+      this._bigOpen = { T: tr.T, buy: tr.buy, q: tr.q, n: tr.q * tr.p, fills: 1, pmin: tr.p, pmax: tr.p, seen: Date.now() };
+    }
+
+    _closeBig(force) {
+      const o = this._bigOpen;
+      if (!o) return;
+      if (!force && Date.now() - o.seen < 1000 && this.backfillDone) return;
+      this._bigOpen = null;
+      if (o.n < BIG_STORE_USD) return;
+      this.bigOrders.push({ t: o.T, buy: o.buy, price: Math.min(Math.max(o.n / o.q, o.pmin), o.pmax), pmin: o.pmin, pmax: o.pmax, qty: o.q, notional: o.n, fills: o.fills });
+      if (this.bigOrders.length > 3000) this.bigOrders.splice(0, this.bigOrders.length - 3000);
+      this.version = (this.version || 0) + 1;
+    }
+
+    // ---------------------------------------------- стенки стакана
+    /** Один отсчёт стакана (каждые ~3 с): ищем бакеты с крупной суммой заявок и ведём их жизнь. */
+    _trackWalls(depth, g, now) {
+      const mid = g.mid;
+      if (!(mid > 0)) return;
+      if (this._wallLastSample && now - this._wallLastSample > 15000) this._endAllWalls(now, 'gap');
+      this._wallLastSample = now;
+      const step = niceStep(mid * 0.0002, this.tick);
+      const lim = mid * 0.03;
+      const sides = { bid: new Map(), ask: new Map() };
+      for (const side of ['bid', 'ask']) {
+        const rows = side === 'bid' ? depth.bids : depth.asks;
+        const m = sides[side];
+        for (const r of rows) {
+          const p = +r[0];
+          if (Math.abs(p - mid) > lim) continue;
+          const k = side === 'bid' ? Math.floor(p / step + 1e-9) : Math.ceil(p / step - 1e-9);
+          m.set(k, (m.get(k) || 0) + p * +r[1]);
+        }
+      }
+      const vals = [];
+      for (const m of Object.values(sides)) for (const v of m.values()) if (v > 0) vals.push(v);
+      if (vals.length < 6) return;
+      vals.sort((a, b) => a - b);
+      // Binance отдаёт 1000 уровней (±0,3…3 % от цены), поэтому порог привязан к медиане непустых бакетов
+      const med = vals[vals.length >> 1];
+      const thr = Math.max(WALL_MIN_USD, 2 * med);
+      this.wallThr = thr;
+      for (const side of ['bid', 'ask']) {
+        const m = sides[side];
+        for (const [k, n] of m) {
+          const key = side + k;
+          let w = this.activeWalls.get(key);
+          if (n >= thr) {
+            if (!w) { w = { side, price: k * step, step, t0: now, tLast: now, max: n, cur: n, dips: 0, sum: 0, cnt: 0 }; this.activeWalls.set(key, w); }
+            w.tLast = now; w.cur = n; w.dips = 0; w.max = Math.max(w.max, n); w.sum += n; w.cnt++;
+          } else if (w) {
+            if (n >= 0.6 * thr) { w.tLast = now; w.cur = n; w.dips = 0; } else { w.dips++; w.cur = n; }
+          }
+        }
+      }
+      for (const [key, w] of Array.from(this.activeWalls)) {
+        const n = (sides[w.side].get(Number(key.slice(3))) || 0);
+        const out = Math.abs(w.price - mid) > lim;
+        if (out) this._endWall(key, w, now, 'out');
+        else if (w.dips > 2 || (n < 0.6 * thr && w.dips > 2)) this._endWall(key, w, now, null);
+      }
+    }
+
+    _endAllWalls(now, reason) { for (const [k, w] of Array.from(this.activeWalls)) this._endWall(k, w, now, reason); }
+
+    _endWall(key, w, now, reason) {
+      this.activeWalls.delete(key);
+      if (!reason) {
+        // съедена — цена дошла до бакета после последнего отсчёта; иначе снята
+        let lo = Infinity; let hi = -Infinity;
+        for (let i = this.candles.length - 1; i >= 0; i--) {
+          const c = this.candles[i];
+          if (c.t + this.tfMs < w.tLast) break;
+          if (c.l < lo) lo = c.l;
+          if (c.h > hi) hi = c.h;
+        }
+        const hit = w.side === 'bid' ? lo <= w.price : hi >= w.price;
+        reason = hit ? 'eaten' : 'pulled';
+      }
+      if ((w.tLast - w.t0) < 30000) return;
+      this.walls.push({ side: w.side, price: w.price, step: w.step, t0: w.t0, t1: w.tLast, max: w.max, avg: w.cnt ? w.sum / w.cnt : w.max, reason });
+      if (this.walls.length > 600) this.walls.splice(0, this.walls.length - 600);
+      this.version = (this.version || 0) + 1;
+    }
+
     // --------------------------------------------------------- depth
     async _pollDepth(gen) {
       if (this.depthBusy && Date.now() - this.depthBusy < 20000) return;   // предыдущий опрос ещё идёт
@@ -1029,6 +1143,7 @@
       this.lastDepthOk = Date.now();
       this.lastBook = g;
       const now = Date.now();
+      try { this._trackWalls(depth, g, now); this._closeBig(); } catch (e) { console.warn('[engine] стенки:', e); }
       const minute = Math.floor(now / MINUTE) * MINUTE;
       if (this.acc && this.acc.t !== minute) this._flushMinute();
       if (!this.acc) {

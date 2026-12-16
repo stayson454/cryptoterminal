@@ -63,7 +63,7 @@
     const age = (Date.now() - m.ts) / 1000;
     return '<span class="mk-badge" data-s="' + (age > (m.stale || 120) ? 'stale' : 'live') + '">' + (age > (m.stale || 120) ? 'STALE' : 'LIVE') + ' · ' + new Date(m.ts).toLocaleTimeString('ru-RU') + '</span>';
   };
-  const card = (title, m, body, note) => '<section class="mk-card"><header><h3>' + title + '</h3>' + badge(m) + '</header>' + (m && m.err ? '<p class="mk-err">Нет данных: ' + esc(m.err) + '</p>' : body) + (note ? '<p class="mk-note">' + note + '</p>' : '') + '</section>';
+  const card = (title, m, body, note, wide) => '<section class="mk-card' + (wide ? ' mk-wide' : '') + '"><header><h3>' + title + '</h3>' + badge(m) + '</header>' + (m && m.err ? '<p class="mk-err">Нет данных: ' + esc(m.err) + '</p>' : body) + (note ? '<p class="mk-note">' + note + '</p>' : '') + '</section>';
 
   // ============================================================ КОНТЕКСТ
   async function loadFng() {
@@ -185,6 +185,58 @@
     } catch (e) { setMod('hl', { err: e.message }); }
   }
 
+  // --- киты Hyperliquid (серверный сбор: leaderboard, позиции кошельков, крупные сделки)
+  async function loadWhales() {
+    try {
+      const j = await getJSON(API + '/api/hl');
+      if (!j || !j.status) throw new Error('нет данных');
+      setMod('whales', { ts: Date.now(), err: null, stale: 90, data: j });
+    } catch (e) { setMod('whales', { err: 'нужен сервер (' + e.message + ')' }); }
+  }
+  const short = (a) => (a ? a.slice(0, 6) + '…' + a.slice(-4) : '—');
+  const KIND = { open: 'открыл', close: 'закрыл', increase: 'нарастил', reduce: 'сократил', flip: 'перевернул' };
+
+  function renderWhales() {
+    const m = mod.whales;
+    const d = m && m.data;
+    let body = '';
+    if (d) {
+      const s = d.status; const P = d.params;
+      body += '<div class="mk-conn"><span class="mk-badge" data-s="' + (s.ws === 'live' ? 'live' : 'wait') + '">поток сделок: ' + (s.ws === 'live' ? 'live' : esc(s.ws)) + '</span>' +
+        '<span class="mk-badge" data-s="' + (s.leaderboard ? 'live' : 'wait') + '">leaderboard: ' + (s.leaderboard ? new Date(s.leaderboard).toLocaleTimeString('ru-RU') : 'загрузка…') + '</span>' +
+        '<span class="mk-badge" data-s="live">кошельков опрошено: ' + s.polled_wallets + ' / ' + s.tracked + '</span>' +
+        (s.error ? '<span class="mk-badge" data-s="err" title="' + esc(s.error) + '">есть ошибка</span>' : '') + '</div>';
+      body += '<div class="mk-split"><div class="mk-tbl"><table><thead><tr><th>Монета</th><th>Лонги, $</th><th>Шорты, $</th><th>Нетто, $</th><th>Шт.</th></tr></thead><tbody>' +
+        (d.net.length ? d.net.map((r) => '<tr><td>' + esc(r.coin) + '</td><td class="mk-up">' + cmp(r.long) + '</td><td class="mk-dn">' + cmp(r.short) + '</td><td class="' + cls(r.net) + '">' + cmp(r.net) + '</td><td>' + r.n + '</td></tr>').join('') : '<tr><td colspan="5" class="mk-empty">Позиции собираются — кошельки опрашиваются по кругу…</td></tr>') + '</tbody></table></div>';
+      body += '<div class="mk-tbl"><table><thead><tr><th>Кошелёк</th><th>Монета</th><th>Сторона</th><th>Позиция, $</th><th>До ликв., %</th></tr></thead><tbody>' +
+        (d.near_liq.length ? d.near_liq.map((p) => '<tr><td>' + short(p.addr) + '</td><td>' + esc(p.coin) + '</td><td class="' + (p.side === 'long' ? 'mk-up' : 'mk-dn') + '">' + (p.side === 'long' ? 'лонг' : 'шорт') + '</td><td>' + cmp(p.value) + '</td><td class="mk-warn">' + nf(p.dist_liq, 2) + '</td></tr>').join('') : '<tr><td colspan="5" class="mk-empty">Нет позиций ≥ ' + cmp(P.whale_min_usd) + ' $ ближе ' + P.near_liq_pct + ' % к ликвидации</td></tr>') + '</tbody></table></div></div>';
+      body += '<div class="mk-split"><div class="mk-tbl"><table><thead><tr><th>Время</th><th>Монета</th><th>Тейкер</th><th>Цена</th><th>Сумма, $</th><th>Контрагент</th></tr></thead><tbody>' +
+        (d.big_trades.length ? d.big_trades.slice(0, 20).map((b) => '<tr><td>' + new Date(b.t).toLocaleTimeString('ru-RU') + '</td><td>' + esc(b.coin) + '</td><td class="' + (b.side === 'buy' ? 'mk-up' : 'mk-dn') + '">' + (b.side === 'buy' ? 'купил ' : 'продал ') + short(b.taker) + '</td><td>' + nf(b.price, b.price < 10 ? 4 : 2) + '</td><td>' + cmp(b.notional) + '</td><td>' + short(b.maker) + (b.maker_share != null ? ' · ' + nf(b.maker_share * 100, 0) + ' %' : '') + '</td></tr>').join('') : '<tr><td colspan="6" class="mk-empty">Крупных сделок ≥ ' + cmp(P.big_usd) + ' $ пока не было</td></tr>') + '</tbody></table></div>';
+      body += '<div class="mk-tbl"><table><thead><tr><th>Обнаружено</th><th>Кошелёк</th><th>Монета</th><th>Действие</th><th>Изменение, $</th><th>Позиция, $</th></tr></thead><tbody>' +
+        (d.events.length ? d.events.slice(0, 20).map((e) => '<tr><td>' + new Date(e.t).toLocaleTimeString('ru-RU') + '</td><td>' + short(e.addr) + '</td><td>' + esc(e.coin) + '</td><td class="' + (e.side === 'long' ? 'mk-up' : 'mk-dn') + '">' + KIND[e.kind] + ' ' + (e.side === 'long' ? 'лонг' : 'шорт') + '</td><td>' + cmp(e.value) + '</td><td>' + cmp(e.position_usd) + '</td></tr>').join('') : '<tr><td colspan="6" class="mk-empty">Событий ≥ ' + cmp(P.event_usd) + ' $ пока не было</td></tr>') + '</tbody></table></div></div>';
+    }
+    return card('Киты Hyperliquid', m, body, 'Отслеживаются топ-' + (d ? d.params.leaderboard_top : 100) + ' счетов leaderboard и тейкеры крупных сделок; маркет-мейкеры (> ' + (d ? d.params.mm_positions : 25) + ' позиций) исключены. «Нетто» — только по отслеживаемым кошелькам, это не весь рынок. Время события — момент обнаружения при опросе, не момент сделки. Данные копит сервер, история после его перезапуска начинается заново.', true);
+  }
+
+  // --- карта ликвидаций (оценка) — расчёт в браузере по истории OI Binance USD-M
+  function renderLiqMap() {
+    const sym = st.optCoin + 'USDT';
+    const c = window.CTLiqMap ? window.CTLiqMap.get(sym, () => { if (visible && st.tab === 'context') render(); }) : null;
+    const sel = '<div class="mk-seg" data-seg="optCoin">' + ['BTC', 'ETH'].map((x) => '<button data-v="' + x + '" aria-pressed="' + (st.optCoin === x) + '">' + x + '</button>').join('') + '</div>';
+    const m = c ? { ts: c.state === 'ready' ? c.ts : 0, err: c.state === 'error' ? c.err : null, stale: 900 } : { err: 'модуль не загружен' };
+    let body = '';
+    if (c && c.state === 'ready') {
+      const r = c.res;
+      body += '<div class="mk-kv"><div><span>Цена</span><b>' + nf(r.price, 2) + '</b><i>последняя свеча 5м</i></div>' +
+        r.skew.map((k) => '<div><span>Перекос в ±' + k.range + ' %</span><b>' + (k.ratio === null ? '—' : nf(k.ratio, 2)) + '</b><i><span class="mk-dn">лонги ' + cmp(k.longs) + '</span> / <span class="mk-up">шорты ' + cmp(k.shorts) + '</span></i></div>').join('') + '</div>';
+      body += '<div class="mk-split"><div class="mk-tbl"><table><thead><tr><th>Сторона</th><th>Уровень</th><th>Расстояние</th><th>Номинал, $</th></tr></thead><tbody>' +
+        r.key.map((k) => '<tr><td class="' + (k.side === 'long' ? 'mk-dn' : 'mk-up') + '">' + (k.side === 'long' ? 'лонги' : 'шорты') + '</td><td>' + nf(k.price, 0) + '</td><td>' + sgn(k.dist, 2) + ' %</td><td>' + cmp(k.notional) + '</td></tr>').join('') + '</tbody></table></div>' +
+        '<div class="mk-tbl"><table><thead><tr><th>Ход цены</th><th>Вверх: шорты, $</th><th>Вниз: лонги, $</th></tr></thead><tbody>' +
+        r.moves.map((k) => '<tr><td>±' + k.pct + ' %</td><td class="mk-up">' + cmp(k.up) + '</td><td class="mk-dn">' + cmp(k.down) + '</td></tr>').join('') + '</tbody></table></div></div>';
+    } else if (c && c.state !== 'error') body = '<p class="mk-note">Идёт расчёт по истории открытого интереса за 7 суток (около 10 запросов)…</p>';
+    return card('Карта ликвидаций — ОЦЕНКА ' + sel, m, body, 'Это модель, а не реальные позиции: рост OI делится на лонги и шорты по плечам 10× 30 % / 25× 30 % / 50× 25 % / 100× 15 % (mmr 0,5 %), падение OI уменьшает все уровни пропорционально, уровень снимается, когда цена дошла до него. Шаг истории 5 минут, 7 суток. На графике включается слоем «Ликв. (оценка)».', true);
+  }
+
   function renderContext() {
     let h = '';
     const f = mod.fng;
@@ -224,7 +276,9 @@
     const hl = mod.hl;
     h += card('Hyperliquid — деривативы (топ-20 по обороту)', hl, hl && hl.data ? '<div class="mk-tbl"><table><thead><tr><th>Монета</th><th>Марк</th><th>Funding, % / ч</th><th>Премия, %</th><th>OI, $</th><th>Оборот 24 ч, $</th></tr></thead><tbody>' +
       hl.data.map((r) => '<tr><td>' + esc(r.name) + '</td><td>' + nf(r.mark, r.mark < 10 ? 4 : 2) + '</td><td class="' + cls(r.funding) + '">' + sgn(r.funding, 4) + '</td><td class="' + cls(r.prem) + '">' + sgn(r.prem, 3) + '</td><td>' + cmp(r.oiUsd) + '</td><td>' + cmp(r.vol) + '</td></tr>').join('') + '</tbody></table></div>' : '',
-      'Публичный API metaAndAssetCtxs. Киты (leaderboard, позиции кошельков, близость к ликвидации) требуют серверного сбора — пока не перенесены.');
+      'Публичный API metaAndAssetCtxs. Киты — в отдельной карточке ниже.', true);
+    h += renderLiqMap();
+    h += renderWhales();
     return h;
   }
 
@@ -318,37 +372,61 @@
     }, '{"op":"ping"}');
   }
 
-  function sumWin(hours) {
-    const from = Date.now() - hours * 3600e3; let l = 0; let s = 0;
-    for (const [k, v] of liq.min) if (k >= from) { l += v.long; s += v.short; }
-    return { l, s };
+  // Данные ликвидаций: сервер (копит постоянно, даже когда страница закрыта) или, если
+  // сервер недоступен, локальные потоки браузера (копят только пока страница открыта).
+  async function loadLiqServer() {
+    try {
+      const j = await getJSON(API + '/api/liq?hours=48');
+      if (!j || !j.minutes) throw new Error('нет данных');
+      liq.server = j; liq.serverTs = Date.now(); liq.serverErr = null;
+    } catch (e) { liq.serverErr = e.message; if (Date.now() - (liq.serverTs || 0) > 60000) liq.server = null; }
+    if (visible && st.tab === 'liq') render();
+  }
+
+  function liqView() {
+    if (liq.server) {
+      const j = liq.server;
+      return {
+        src: 'server', covH: j.covered_hours, wins: j.windows, minutes: j.minutes, assets: j.assets,
+        events: j.events.map((e) => ({ ex: e.ex, symbol: e.symbol, side: e.side, notional: e.notional, price: e.price, ts: e.ts })).reverse(),
+        status: Object.fromEntries(Object.entries(j.status).map(([k, v]) => [k, v.state])), since: j.first_start
+      };
+    }
+    const wins = {};
+    for (const w of [1, 4, 12, 24, 48]) { const from = Date.now() - w * 3600e3; let l = 0; let s2 = 0; for (const [k, v] of liq.min) if (k >= from) { l += v.long; s2 += v.short; } wins[w] = { long: l, short: s2 }; }
+    const assets = [...liq.assets.values()].sort((a, b) => (b.long + b.short) - (a.long + a.short)).slice(0, 20);
+    return {
+      src: 'local', covH: (Date.now() - liq.since) / 3600e3, wins, minutes: [...liq.min.entries()].map(([k, v]) => [k, v.long, v.short]),
+      assets, events: liq.events.slice(-60).reverse(), status: Object.fromEntries(Object.entries(liq.conn).map(([k, v]) => [k, v.state])), since: liq.since
+    };
   }
 
   function renderLiq() {
-    const covH = (Date.now() - liq.since) / 3600e3;
-    const wins = [1, 4, 12, 24, 48];
-    let h = '<section class="mk-card"><header><h3>Ликвидации по рынку</h3><span class="mk-badge" data-s="' + (Object.values(liq.conn).some((c) => c.state === 'live') ? 'live' : 'wait') + '">собрано с ' + new Date(liq.since).toLocaleTimeString('ru-RU') + ' (' + nf(covH, 1) + ' ч)</span></header>';
-    h += '<div class="mk-kv">' + wins.map((w) => { const x = sumWin(w); const part = covH < w; return '<div><span>За ' + w + ' ч' + (part ? ' (≥)' : '') + '</span><b>' + (part ? '≥ ' : '') + cmp(x.l + x.s) + ' $</b><i><span class="mk-up">лонги ' + cmp(x.l) + '</span> · <span class="mk-dn">шорты ' + cmp(x.s) + '</span></i></div>'; }).join('') + '</div>';
-    h += '<div class="mk-conn">' + Object.keys(EXN).map((k) => { const c = liq.conn[k]; return '<span class="mk-badge" data-s="' + (c && c.state === 'live' ? 'live' : c && c.state === 'error' ? 'err' : 'wait') + '">' + EXN[k] + ': ' + (c ? (c.state === 'live' ? 'поток' : c.state === 'error' ? 'ошибка' : 'подключение') : '—') + '</span>'; }).join(' ') + '</div>';
+    const V = liqView();
+    const covH = V.covH;
+    const live = Object.values(V.status).some((c) => c === 'live');
+    let h = '<section class="mk-card"><header><h3>Ликвидации по рынку</h3><span class="mk-badge" data-s="' + (live ? 'live' : 'wait') + '" title="' + (V.src === 'server' ? 'Копит сервер круглосуточно' : 'Сервер недоступен — копим в браузере, пока страница открыта') + '">' + (V.src === 'server' ? 'сервер · ' : 'браузер · ') + 'собрано с ' + new Date(V.since).toLocaleString('ru-RU', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }) + ' (' + nf(covH, 1) + ' ч)</span></header>';
+    h += '<div class="mk-kv">' + [1, 4, 12, 24, 48].map((w) => { const x = V.wins[w] || { long: 0, short: 0 }; const part = covH < w; return '<div><span>За ' + w + ' ч' + (part ? ' (≥)' : '') + '</span><b>' + (part ? '≥ ' : '') + cmp(x.long + x.short) + ' $</b><i><span class="mk-up">лонги ' + cmp(x.long) + '</span> · <span class="mk-dn">шорты ' + cmp(x.short) + '</span></i></div>'; }).join('') + '</div>';
+    h += '<div class="mk-conn">' + Object.keys(EXN).map((k) => { const c = V.status[k]; return '<span class="mk-badge" data-s="' + (c === 'live' ? 'live' : c === 'error' ? 'err' : 'wait') + '">' + EXN[k] + ': ' + (c ? (c === 'live' ? 'поток' : c === 'error' ? 'ошибка' : 'подключение') : '—') + '</span>'; }).join(' ') + '</div>';
     h += '<canvas id="mk-liqchart" class="mk-liqchart" height="160"></canvas>';
-    // топ активов
-    const top = [...liq.assets.values()].map((a) => Object.assign({ tot: a.long + a.short }, a)).sort((a, b) => b.tot - a.tot).slice(0, 12);
     h += '<div class="mk-split"><div class="mk-tbl"><table><thead><tr><th>Биржа</th><th>Актив</th><th>Лонги, $</th><th>Шорты, $</th><th>Шт.</th></tr></thead><tbody>' +
-      (top.length ? top.map((a) => '<tr><td>' + EXN[a.ex] + '</td><td>' + esc(a.base) + '</td><td class="mk-up">' + cmp(a.long) + '</td><td class="mk-dn">' + cmp(a.short) + '</td><td>' + a.n + '</td></tr>').join('') : '<tr><td colspan="5" class="mk-empty">Событий пока нет — ждём потоки бирж…</td></tr>') + '</tbody></table></div>';
+      (V.assets.length ? V.assets.slice(0, 12).map((a) => '<tr><td>' + EXN[a.ex] + '</td><td>' + esc(a.base) + '</td><td class="mk-up">' + cmp(a.long) + '</td><td class="mk-dn">' + cmp(a.short) + '</td><td>' + a.n + '</td></tr>').join('') : '<tr><td colspan="5" class="mk-empty">Событий пока нет — ждём потоки бирж…</td></tr>') + '</tbody></table></div>';
     h += '<div class="mk-tbl"><table><thead><tr><th>Время</th><th>Биржа</th><th>Символ</th><th>Ликвидирован</th><th>Цена</th><th>Сумма, $</th></tr></thead><tbody>' +
-      (liq.events.length ? liq.events.slice(-40).reverse().map((e) => '<tr><td>' + new Date(e.ts).toLocaleTimeString('ru-RU') + '</td><td>' + EXN[e.ex] + '</td><td>' + esc(e.symbol) + '</td><td class="' + (e.side === 'long' ? 'mk-up' : 'mk-dn') + '">' + (e.side === 'long' ? 'лонг' : 'шорт') + '</td><td>' + nf(e.price, e.price < 10 ? 4 : 2) + '</td><td>' + cmp(e.notional) + '</td></tr>').join('') : '<tr><td colspan="6" class="mk-empty">—</td></tr>') + '</tbody></table></div></div>';
-    h += '<p class="mk-note">Лонги — ликвидированы длинные позиции (ордер ликвидации продаёт). Binance отдаёт не больше одной ликвидации в секунду на символ — суммы занижены; поток OKX по документации неполный; Bybit — только 50 самых торгуемых USDT-фьючерсов. История копится только пока страница открыта; за окна, которых ещё нет, суммы помечены «≥».</p></section>';
+      (V.events.length ? V.events.slice(0, 40).map((e) => '<tr><td>' + new Date(e.ts).toLocaleTimeString('ru-RU') + '</td><td>' + EXN[e.ex] + '</td><td>' + esc(e.symbol) + '</td><td class="' + (e.side === 'long' ? 'mk-up' : 'mk-dn') + '">' + (e.side === 'long' ? 'лонг' : 'шорт') + '</td><td>' + nf(e.price, e.price < 10 ? 4 : 2) + '</td><td>' + cmp(e.notional) + '</td></tr>').join('') : '<tr><td colspan="6" class="mk-empty">—</td></tr>') + '</tbody></table></div></div>';
+    h += '<p class="mk-note">Лонги — ликвидированы длинные позиции (ордер ликвидации продаёт). Binance отдаёт не больше одной ликвидации в секунду на символ — суммы занижены; поток OKX по документации неполный; Bybit — только 50 самых торгуемых USDT-фьючерсов. За окна, которых ещё нет в собранной истории, суммы помечены «≥».</p></section>';
     return h;
   }
 
   function drawLiqChart() {
     const cv = $('#mk-liqchart'); if (!cv) return;
+    const V = liqView();
+    const byMin = new Map(V.minutes.map((m) => [m[0], m]));
     const dpr = window.devicePixelRatio || 1; const W = cv.clientWidth; const H = 160;
     cv.width = W * dpr; cv.height = H * dpr;
     const ctx = cv.getContext('2d'); ctx.scale(dpr, dpr);
-    const N = 60; const now = Math.floor(Date.now() / 60000) * 60000;
+    const N = 120; const now = Math.floor(Date.now() / 60000) * 60000;
     const bars = []; let mx = 1;
-    for (let i = N - 1; i >= 0; i--) { const t = now - i * 60000; const m = liq.min.get(t) || { long: 0, short: 0 }; bars.push({ t, l: m.long, s: m.short }); mx = Math.max(mx, m.long, m.short); }
+    for (let i = N - 1; i >= 0; i--) { const t = now - i * 60000; const m = byMin.get(t) || [t, 0, 0]; bars.push({ t, l: m[1], s: m[2] }); mx = Math.max(mx, m[1], m[2]); }
     const cs = getComputedStyle(document.body);
     const up = cs.getPropertyValue('--color-up') || '#2ecc71'; const dn = cs.getPropertyValue('--color-down') || '#ff5b6b';
     const mid = H / 2 - 8; const bw = (W - 50) / N;
@@ -361,7 +439,7 @@
       ctx.fillStyle = up.trim(); ctx.fillRect(x, mid + 8, Math.max(1, bw - 1), b.s / mx * (mid - 8));
     });
     ctx.fillStyle = '#8a8f98'; ctx.fillText('макс ' + cmp(mx) + ' $/мин', W - 110, 12);
-    ctx.fillText('−60 мин', 46, H - 2); ctx.fillText('сейчас', W - 40, H - 2);
+    ctx.fillText('−2 ч', 46, H - 2); ctx.fillText('сейчас', W - 40, H - 2);
   }
 
   // ============================================================ СКРИНЕР
@@ -455,13 +533,13 @@
   }
 
   function refreshAll() {
-    if (st.tab === 'context') { loadFng(); loadPrem(); loadOptions(); loadHl(); }
+    if (st.tab === 'context') { loadFng(); loadPrem(); loadOptions(); loadHl(); loadWhales(); }
     if (st.tab === 'screener') loadScreener();
     if (st.tab === 'cal' && (!mod.cal || !mod.cal.ts || Date.now() - mod.cal.ts > 300000)) loadCal();
   }
 
   function bind() {
-    $$('.mk-tab').forEach((b) => b.addEventListener('click', () => { st.tab = b.dataset.tab; save(); if (st.tab === 'liq') startLiq(); refreshAll(); render(); }));
+    $$('.mk-tab').forEach((b) => b.addEventListener('click', () => { st.tab = b.dataset.tab; save(); if (st.tab === 'liq') loadLiqServer(); refreshAll(); render(); }));
     const body = $('#mk-body');
     body.addEventListener('click', (e) => {
       const seg = e.target.closest('[data-seg]button, .mk-seg button');
@@ -487,9 +565,11 @@
   function show() {
     visible = true;
     if (!inited) { inited = true; bind(); }
-    startLiq(); // потоки ликвидаций копятся с первого открытия страницы
+    loadLiqServer();
+    setTimeout(() => { if (!liq.server) startLiq(); }, 4000); // запасной вариант: копим в браузере
+    timers.push(setInterval(() => { if (st.tab === 'liq') loadLiqServer(); }, 10000));
     refreshAll(); render();
-    timers.push(setInterval(() => { if (st.tab === 'context') { loadPrem(); } }, 15000));
+    timers.push(setInterval(() => { if (st.tab === 'context') { loadPrem(); loadWhales(); } }, 15000));
     timers.push(setInterval(() => { if (st.tab === 'context') { loadFng(); loadOptions(); loadHl(); } }, 300000));
     timers.push(setInterval(() => { if (st.tab === 'screener') loadScreener(); }, 30000));
     timers.push(setInterval(() => { if (st.tab === 'cal') loadCal(); }, 600000));
