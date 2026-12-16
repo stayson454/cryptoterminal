@@ -762,7 +762,10 @@
             const fill = near ? (Math.abs(z) < 0.5 ? null : Z_LEVELS[0].css(z >= 0 ? (side === 1 ? this.C.zAskSurge : this.C.zBidSurge) : (side === 1 ? this.C.zAskDrain : this.C.zBidDrain))) : this.zFill(side, z);
             if (!fill) continue;
             ctx.fillStyle = fill;
-            ctx.fillRect(x0, Math.floor(top), w, Math.max(1, Math.ceil(bot) - Math.floor(top)));
+            const hh = Math.max(1, Math.ceil(bot) - Math.floor(top));
+            // тонкая «плитка»: зазор в 1px между колонками и полосами, чтобы карта не сливалась в сплошное пятно
+            if (w > 4 && hh > 4) ctx.fillRect(x0, Math.floor(top) + 1, w - 1, hh - 1);
+            else ctx.fillRect(x0, Math.floor(top), w, hh);
           }
         }
       }
@@ -1175,6 +1178,8 @@
       ctx.save();
       ctx.font = '10px ' + (this.C && this.C.mono ? this.C.mono : 'monospace');
       ctx.textBaseline = 'bottom';
+      list.sort((a, b) => b.w.max - a.w.max);   // крупнейшие первыми — они получают подпись
+      const placed = [];
       for (const it of list) {
         const w = it.w;
         const y = Math.round(this.yOf(w.price)) + 0.5;
@@ -1185,21 +1190,19 @@
         x0 = Math.max(x0, 0); x1 = Math.min(x1, this.plotW);
         const col = w.side === 'bid' ? this.C.up : this.C.down;
         ctx.strokeStyle = this.rgba(col, it.active ? 0.9 : 0.65);
-        ctx.lineWidth = 1 + 3 * Math.sqrt(w.max / mx);
+        ctx.lineWidth = 1 + 1.2 * Math.sqrt(w.max / mx);
         ctx.setLineDash(!it.active && w.reason === 'pulled' ? [5, 3] : []);
         ctx.beginPath();
         ctx.moveTo(x0, y);
         ctx.lineTo(x1, y);
         ctx.stroke();
         ctx.setLineDash([]);
-        if (it.active) {
+        // подпись суммы у правого края линии; соседние подписи ближе 12px не рисуем
+        if (!placed.some((yy) => Math.abs(yy - y) < 12)) {
+          placed.push(y);
           ctx.textAlign = 'right';
-          ctx.fillStyle = this.rgba(col, 1);
-          ctx.fillText('стоит ' + fmtCompact(w.cur) + ' $', this.plotW - 4, y - 2);
-        } else if (x1 - x0 > 60) {
-          ctx.textAlign = 'left';
-          ctx.fillStyle = this.rgba(col, 0.85);
-          ctx.fillText(fmtCompact(w.max) + ' $ · ' + ({ eaten: 'съедена', pulled: 'снята', out: 'ушла из диапазона', gap: 'разрыв данных' }[w.reason] || ''), x0 + 4, y - 2);
+          ctx.fillStyle = this.rgba(col, it.active ? 1 : 0.8);
+          ctx.fillText(fmtCompact(w.max), Math.min(x1, this.plotW) - 4, y - 2);
         }
       }
       ctx.restore();

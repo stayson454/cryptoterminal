@@ -535,3 +535,9 @@ body[data-route="margin"] .ct-chart-route, body[data-route="market"] .ct-chart-r
 .ct-ctx-i b.ct-ctx-dn { color: var(--color-down); }
 
 .ct-legend-row.ct-cell-title[data-demo] { display: inline-flex; color: var(--color-warn, #e0a030); }
+
+/* спокойная шапка графика: слои и контекст бледнеют, пока курсор не над графиком */
+.ct-legend .ct-layers, .ct-legend .ct-ctx { opacity: .55; transition: opacity .15s; }
+.ct-cell:hover .ct-legend .ct-layers, .ct-cell:hover .ct-legend .ct-ctx, .ct-legend .ct-layers:focus-within { opacity: 1; }
+.ct-legend-row { font-size: .8rem; }
+.ct-lay { font-size: .75rem; height: 22px; }

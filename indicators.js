@@ -755,7 +755,7 @@
   }
 
   function defaultSet() {
-    return [create('profile'), create('zscore'), create('depth', { range: 1 }), create('dom')];
+    return [create('profile'), create('zscore'), create('depth', { range: 1 })];
   }
 
   global.CTIndicators = { DEFS, ORDER, CATEGORIES, MAX_PANES, create, defaultSet, ema, sma };
