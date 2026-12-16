@@ -38,6 +38,7 @@ import urllib.parse
 import urllib.request
 
 from hlwhales import HlWhales
+from notifier import Notifier
 from liqcollector import LiqCollector
 
 ROOT = os.path.dirname(os.path.abspath(__file__))
@@ -53,6 +54,14 @@ ALLOW_ORIGINS = {o.strip().rstrip('/') for o in os.environ.get(
 
 
 # ---------------------------------------------------------------- config
+def read_raw_config():
+    try:
+        with open(CONFIG_PATH, 'r', encoding='utf-8') as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return {}
+
+
 def load_config():
     cfg = {}
     if os.path.exists(CONFIG_PATH):
@@ -551,6 +560,7 @@ CAL_URL = 'https://nfs.faireconomy.media/ff_calendar_thisweek.json'
 
 LIQ = None
 HL = None
+NOTIFY = None
 
 
 def calendar_get():
@@ -609,11 +619,18 @@ def main():
         print('[margin] ключ не задан — страница «Маржа» работает на публичных ставках Binance')
     threading.Thread(target=COLLECTOR.run, daemon=True).start()
     global LIQ
+    global NOTIFY
+    NOTIFY = Notifier(read_raw_config())
     LIQ = LiqCollector(DATA_DIR)
+    LIQ.on_event = NOTIFY.on_liq
     LIQ.start()
     global HL
     HL = HlWhales()
+    HL.on_event = NOTIFY.on_whale_event
+    HL.on_big = NOTIFY.on_big_trade
     HL.start()
+    NOTIFY.start()
+    print('[notify] Telegram:', 'включён, правила ' + str(NOTIFY.status()['rules']) if NOTIFY.enabled else 'не настроен')
     srv = Server((args.host, args.port), Handler)
     print('CryptoTerminal: http://%s:%d' % (args.host, args.port))
     try:

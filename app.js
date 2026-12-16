@@ -71,10 +71,10 @@
     watch: {
       mode: 'venues',
       favOnly: true,
-      favorites: ['futures:BTCUSDT', 'futures:ETHUSDT', 'spot:BTCUSDT', 'spot:ETHUSDT', 'bybit:BTCUSDT', 'bybit:ETHUSDT', 'okx:BTC-USDT-SWAP', 'okx:ETH-USDT-SWAP', 'coinbase:BTC-USDT', 'deribit:BTC_USDT'],
+      favorites: ['futures:BTCUSDT', 'futures:ETHUSDT', 'spot:BTCUSDT', 'spot:ETHUSDT', 'bybit:BTCUSDT', 'bybit:ETHUSDT', 'okx:BTC-USDT-SWAP', 'okx:ETH-USDT-SWAP', 'coinbase:BTC-USDT', 'deribit:BTC_USDT', 'demo:DEMOUSDT'],
       sort: { key: 'volume', dir: -1 },
       collapsed: {},
-      venues: { futures: true, spot: true, bybit: true, okx: true, coinbase: true, deribit: true },
+      venues: { futures: true, spot: true, bybit: true, okx: true, demo: true, coinbase: true, deribit: true },
       minVol: 0
     },
     alerts: [],
@@ -96,6 +96,10 @@
       if (!out.watch.bybitOkxAdded) {
         out.watch.favorites = (out.watch.favorites || []).concat(['bybit:BTCUSDT', 'bybit:ETHUSDT', 'okx:BTC-USDT-SWAP', 'okx:ETH-USDT-SWAP'].filter((x) => !(out.watch.favorites || []).includes(x)));
         out.watch.bybitOkxAdded = true;
+      }
+      if (!out.watch.demoAdded) {
+        if (!out.watch.favorites.includes('demo:DEMOUSDT')) out.watch.favorites.push('demo:DEMOUSDT');
+        out.watch.demoAdded = true;
       }
       if (!Array.isArray(out.tabs) || !out.tabs.length) out.tabs = [newTab()];
       for (const t of out.tabs) {
@@ -378,7 +382,8 @@
       this.syncLayerUI(layers, heatAlpha, c);
       this.renderCtx(c);
       this.q('zone').textContent = state.tz === 'utc' ? 'UTC' : 'Местное';
-      this.q('celltitle').textContent = c.symbol + ' · ' + (c.market === 'spot' ? 'спот' : c.market === 'okx' ? 'OKX своп' : c.market === 'bybit' ? 'Bybit' : 'фьючерсы') + ' · ' + D.TF_LABEL[c.tf];
+      this.q('celltitle').textContent = c.symbol + ' · ' + (c.market === 'spot' ? 'спот' : c.market === 'demo' ? 'DEMO · СИНТЕТИКА' : c.market === 'okx' ? 'OKX своп' : c.market === 'bybit' ? 'Bybit' : 'фьючерсы') + ' · ' + D.TF_LABEL[c.tf];
+      if (c.market === 'demo') this.q('celltitle').setAttribute('data-demo', ''); else this.q('celltitle').removeAttribute('data-demo');
     }
 
     /** Лента контекста: funding, базис, OI, ликвидации (только Binance USD-M). */
@@ -444,7 +449,7 @@
     syncLive() {
       const st = this.engine.status.trades;
       this.q('lg-live').setAttribute('data-state', st);
-      this.q('lg-live-text').textContent = st === 'live' ? 'в реальном времени' : st === 'error' ? 'нет соединения, переподключение…' : 'подключение…';
+      this.q('lg-live-text').textContent = this.cell.market === 'demo' ? 'DEMO: синтетические данные, не рынок' : st === 'live' ? 'в реальном времени' : st === 'error' ? 'нет соединения, переподключение…' : 'подключение…';
     }
 
     updateZSource() {

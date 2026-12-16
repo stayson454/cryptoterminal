@@ -95,6 +95,8 @@ class HlWhales:
         self.open_trades = {}
         self.big = deque(maxlen=500)
         self.events = deque(maxlen=500)
+        self.on_event = None    # колбэки уведомлений
+        self.on_big = None
         self.status = {'ws': 'connecting', 'leaderboard': None, 'wallets': 0, 'polled': 0, 'error': None, 'trades': 0}
         self.ws = None
 
@@ -171,6 +173,11 @@ class HlWhales:
                         't': g['t'], 'coin': g['coin'], 'side': g['side'], 'taker': g['taker'],
                         'price': min(max(g['notional'] / g['qty'], g['pmin']), g['pmax']), 'qty': g['qty'], 'notional': g['notional'],
                         'fills': g['fills'], 'maker': mk[0][0] if mk else None, 'maker_share': mk[0][1] / g['notional'] if mk else None})
+                    if self.on_big:
+                        try:
+                            self.on_big(self.big[-1])
+                        except Exception:
+                            pass
                     self._add_wallet(g['taker'], 'trade')
 
     # ------------------------------------------------------------ кошельки
@@ -245,6 +252,11 @@ class HlWhales:
                         ev = self._diff(addr, coin, old.get(coin), pos.get(coin), now)
                         if ev:
                             self.events.append(ev)
+                            if self.on_event:
+                                try:
+                                    self.on_event(ev)
+                                except Exception:
+                                    pass
                 w['pos'] = pos
                 w['polls'] += 1
                 w['last_poll'] = now

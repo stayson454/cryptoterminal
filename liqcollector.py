@@ -57,6 +57,7 @@ class LiqCollector:
         self.min = {}          # minute_ms -> {(ex, base): [long, short, n]}
         self.flushed = set()   # минуты, уже записанные в файл
         self.events = []       # последние события
+        self.on_event = None   # колбэк уведомлений
         self.ws = {}
         self.seen = {}         # защита от повторной доставки одного события после переподключения
         self.okx_spec = {}
@@ -161,6 +162,11 @@ class LiqCollector:
             self.events.append({'ts': ts, 'ex': ex, 'symbol': symbol, 'base': base, 'side': side, 'price': price, 'notional': notional})
             if len(self.events) > 300:
                 del self.events[:len(self.events) - 300]
+            if self.on_event:
+                try:
+                    self.on_event(self.events[-1])
+                except Exception:
+                    pass
 
     # ------------------------------------------------------------ хранение
     def _load(self):

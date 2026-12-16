@@ -533,3 +533,5 @@ body[data-route="margin"] .ct-chart-route, body[data-route="market"] .ct-chart-r
 .ct-ctx-i b { color: var(--color-text); font-family: var(--font-mono); font-weight: 600; }
 .ct-ctx-i b.ct-ctx-up { color: var(--color-up); }
 .ct-ctx-i b.ct-ctx-dn { color: var(--color-down); }
+
+.ct-legend-row.ct-cell-title[data-demo] { display: inline-flex; color: var(--color-warn, #e0a030); }

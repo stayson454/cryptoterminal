@@ -45,7 +45,9 @@
     },
     // Bybit и OKX работают через адаптеры (VENUE_ADAPTERS): свои REST/WS-форматы, без aggTrades-id
     bybit: { id: 'bybit', label: 'Bybit фьючерсы', adapter: true, klineMax: 1000, depthLimit: 500 },
-    okx: { id: 'okx', label: 'OKX свопы', adapter: true, klineMax: 1000, depthLimit: 2000 }
+    okx: { id: 'okx', label: 'OKX свопы', adapter: true, klineMax: 1000, depthLimit: 2000 },
+    // DEMO: синтетический инструмент для проверки интерфейса без сети. Не рынок, всегда помечен как DEMO.
+    demo: { id: 'demo', label: 'DEMO (синтетика)', adapter: true, klineMax: 1000, depthLimit: 500 }
   };
 
   const BUCKET_PCT = 0.05;          // ширина корзины сетки стакана, %
@@ -354,6 +356,81 @@
         const mul = info.ctMul;
         return { bids: d.bids.map((r) => [r[0], +r[1] * mul]), asks: d.asks.map((r) => [r[0], +r[1] * mul]) };
       }
+    }
+  };
+
+  // ------------------------------------------------------------ DEMO
+  // Синтетический инструмент DEMOUSDT. Цена — детерминированная функция времени (не история реального актива),
+  // поэтому свечи, сделки и «живой» поток согласованы. Везде подписан как DEMO; LIVE-статус не изображает.
+  const DEMO_TF = { '1m': 60e3, '5m': 300e3, '15m': 900e3, '1h': 3600e3, '4h': 14400e3 };
+  function demoHash(n) { let x = (n | 0) ^ 0x9e3779b9; x = Math.imul(x ^ (x >>> 16), 0x85ebca6b); x = Math.imul(x ^ (x >>> 13), 0xc2b2ae35); return ((x ^ (x >>> 16)) >>> 0) / 4294967296; }
+  function demoPrice(t) {
+    const base = 50000 + 900 * Math.sin(t / 3.1e6) + 350 * Math.sin(t / 4.7e5 + 1) + 70 * Math.sin(t / 2.3e4 + 2);
+    return Math.round((base + (demoHash(Math.floor(t / 1000)) - 0.5) * 24) * 2) / 2;
+  }
+  function demoTrade(i, T) {
+    const r = demoHash(i * 7 + 3);
+    const big = demoHash(i * 13 + 5) > 0.985;
+    return { id: 'd' + i, p: demoPrice(T) + (demoHash(i * 3 + 1) - 0.5) * 2, q: (big ? 2 + r * 8 : 0.01 + r * r * 0.6), T, buy: demoHash(i * 11 + 9) > 0.5 };
+  }
+  class DemoSocket {
+    constructor() {
+      this.readyState = 0;
+      this._seq = Math.floor(Date.now() / 250);
+      setTimeout(() => {
+        this.readyState = 1;
+        if (this.onopen) this.onopen();
+        this._timer = setInterval(() => {
+          if (this.readyState !== 1) return;
+          const n = 1 + Math.floor(Math.random() * 3);
+          const data = [];
+          for (let k = 0; k < n; k++) data.push(demoTrade(++this._seq, Date.now()));
+          if (this.onmessage) this.onmessage({ data: JSON.stringify({ demo: data }) });
+        }, 250);
+      }, 50);
+    }
+    send() { /* ping не нужен */ }
+    close() { this.readyState = 3; clearInterval(this._timer); if (this.onclose) this.onclose({ code: 1000 }); }
+  }
+  VENUE_ADAPTERS.demo = {
+    fakeSocket: DemoSocket,
+    wsUrl: 'demo://',
+    wsPing: '',
+    async info() { return { tick: 0.5, base: 'DEMO', quote: 'USDT', status: 'DEMO', ctMul: 1 }; },
+    async klines(symbol, tf, total) {
+      const step = DEMO_TF[tf];
+      const now = Date.now();
+      const last = Math.floor(now / step) * step;
+      const out = [];
+      for (let i = total - 1; i >= 0; i--) {
+        const t0 = last - i * step;
+        const pts = [];
+        for (let k = 0; k <= 12; k++) pts.push(demoPrice(t0 + (k / 12) * (step - 1000) + (demoHash(t0 + k) * 900)));
+        const v = 40 + demoHash(t0) * 260;
+        out.push(klineRow(t0, pts[0], Math.max.apply(null, pts) + demoHash(t0 + 1) * 4, Math.min.apply(null, pts) - demoHash(t0 + 2) * 4, pts[pts.length - 1], v, v * pts[6]));
+      }
+      return out;
+    },
+    async recentTrades() {
+      const now = Date.now();
+      const seq0 = Math.floor(now / 250);
+      const out = [];
+      for (let i = 1000; i >= 1; i--) out.push(demoTrade(seq0 - i, seq0 * 250 - i * 250));
+      return out;
+    },
+    wsOnOpen() {},
+    wsParse(m) { return m && m.demo ? m.demo : null; },
+    async depth() {
+      const mid = demoPrice(Date.now());
+      const bids = []; const asks = [];
+      const wall = Math.floor(Date.now() / 60000);
+      for (let i = 0; i < 400; i++) {
+        const q = 0.2 + demoHash(i * 5 + wall) * 3 + (i % 40 === 17 ? 25 + demoHash(i + wall) * 30 : 0);
+        const q2 = 0.2 + demoHash(i * 9 + wall + 1) * 3 + (i % 50 === 23 ? 25 + demoHash(i + 77 + wall) * 30 : 0);
+        bids.push([(mid - 0.5 - i * 1.5).toFixed(1), q.toFixed(3)]);
+        asks.push([(mid + 0.5 + i * 1.5).toFixed(1), q2.toFixed(3)]);
+      }
+      return { bids, asks };
     }
   };
 
@@ -866,7 +943,7 @@
       const url = A ? A.wsUrl : alt ? 'wss://fstream.binance.com/market/stream?streams=' + sym : MARKETS[this.market].ws + '/' + sym;
       let ws;
       try {
-        ws = new WebSocket(url);
+        ws = A && A.fakeSocket ? new A.fakeSocket() : new WebSocket(url);
       } catch (e) {
         this._status('trades', 'error');
         return;
@@ -1674,9 +1751,10 @@
     coinbase: { id: 'coinbase', label: 'Coinbase спот', quote: 'USDT', chart: false },
     deribit: { id: 'deribit', label: 'Deribit спот', quote: 'USDT', chart: false },
     bybit: { id: 'bybit', label: 'Bybit фьючерсы', quote: 'USDT', chart: true },
-    okx: { id: 'okx', label: 'OKX свопы', quote: 'USDT', chart: true }
+    okx: { id: 'okx', label: 'OKX свопы', quote: 'USDT', chart: true },
+    demo: { id: 'demo', label: 'DEMO (синтетика)', quote: 'USDT', chart: true }
   };
-  const VENUE_LIST = ['futures', 'spot', 'bybit', 'okx', 'coinbase', 'deribit'];
+  const VENUE_LIST = ['futures', 'spot', 'bybit', 'okx', 'coinbase', 'deribit', 'demo'];
   const COINBASE_PRODUCTS = ['BTC-USDT', 'ETH-USDT', 'SOL-USDT', 'XRP-USDT', 'DOGE-USDT', 'ADA-USDT', 'LTC-USDT', 'LINK-USDT'];
   const DERIBIT_INSTRUMENTS = ['BTC_USDT', 'ETH_USDT', 'SOL_USDT', 'XRP_USDT'];
 
@@ -1688,9 +1766,9 @@
   class TickerFeed extends Emitter {
     constructor() {
       super();
-      this.data = { futures: new Map(), spot: new Map(), bybit: new Map(), okx: new Map(), coinbase: new Map(), deribit: new Map() };
-      this.state = { futures: 'connecting', spot: 'connecting', bybit: 'connecting', okx: 'connecting', coinbase: 'connecting', deribit: 'connecting' };
-      this.updatedAt = { futures: 0, spot: 0, bybit: 0, okx: 0, coinbase: 0, deribit: 0 };
+      this.data = { futures: new Map(), spot: new Map(), bybit: new Map(), okx: new Map(), demo: new Map(), coinbase: new Map(), deribit: new Map() };
+      this.state = { futures: 'connecting', spot: 'connecting', bybit: 'connecting', okx: 'connecting', demo: 'demo', coinbase: 'connecting', deribit: 'connecting' };
+      this.updatedAt = { futures: 0, spot: 0, bybit: 0, okx: 0, demo: 0, coinbase: 0, deribit: 0 };
       this._emitPending = false;
     }
 
@@ -1699,6 +1777,8 @@
       this._openDeribit();
       this._pollRest('bybit', () => this._loadBybit());
       this._pollRest('okx', () => this._loadOkx());
+      this._demoTick();
+      setInterval(() => this._demoTick(), 2000);
       await Promise.all(['futures', 'spot'].map((m) => this._loadBinance(m)));
       this._emit();
     }
@@ -1809,6 +1889,13 @@
       };
       run();
       setInterval(() => { if (!document.hidden) run(); }, 5000);
+    }
+
+    _demoTick() {
+      const t = Date.now(); const p = demoPrice(t); const o = demoPrice(t - 864e5);
+      this._put('demo', { symbol: 'DEMOUSDT', price: p, open: o, change: (p / o - 1) * 100, volume: NaN });
+      this.state.demo = 'demo';
+      this._emit();
     }
 
     async _loadBybit() {
