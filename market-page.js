@@ -163,9 +163,8 @@
     if (lo.iv && hi.iv) { const v = (lo.iv * lo.iv * lo.T) + ((hi.iv * hi.iv * hi.T) - (lo.iv * lo.iv * lo.T)) * w; iv = Math.sqrt(v / T0); }
     return { iv, rr: lin(lo.rr, hi.rr), bf: lin(lo.bf, hi.bf), lo: lo.exp, hi: hi.exp };
   }
-  async function loadOptions() {
-    const cur = st.optCoin;
-    try {
+  async function computeOptions(cur) {
+    {
       const now = Date.now();
       const [sum, dv] = await Promise.all([
         getJSON('https://www.deribit.com/api/v2/public/get_book_summary_by_currency?currency=' + cur + '&kind=option'),
@@ -215,9 +214,14 @@
       const last = cand.length ? cand[cand.length - 1] : null; // [ts, o, h, l, c]
       let prev = null;
       for (let i = cand.length - 1; i >= 0; i--) if (cand[i][0] <= (last ? last[0] : 0) - 864e5) { prev = cand[i]; break; }
-      setMod('opt', { ts: Date.now(), err: null, stale: 900, data: { cur, index, exps, c30: constMaturity(exps, now, 30), pcOi: oiC > 0 ? oiP / oiC : null, pcVol: vC > 0 ? vP / vC : null, oiC, oiP, dvol: last ? last[4] : null, dvol24: last && prev ? last[4] - prev[4] : null, topC: top('C'), topP: top('P') } });
-    } catch (e) { setMod('opt', { err: e.message }); }
+      return { cur, index, exps, c30: constMaturity(exps, now, 30), c7: constMaturity(exps, now, 7), pcOi: oiC > 0 ? oiP / oiC : null, pcVol: vC > 0 ? vP / vC : null, oiC, oiP, dvol: last ? last[4] : null, dvol24: last && prev ? last[4] - prev[4] : null, topC: top('C'), topP: top('P') };
+    }
   }
+  async function loadOptions() {
+    try { setMod('opt', { ts: Date.now(), err: null, stale: 900, data: await computeOptions(st.optCoin) }); } catch (e) { setMod('opt', { err: e.message }); }
+  }
+  // общий доступ для ленты контекста над графиком
+  window.CTOpt = { compute: computeOptions };
 
   // --- Hyperliquid
   async function loadHl() {

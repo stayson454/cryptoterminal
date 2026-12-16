@@ -547,3 +547,53 @@ body[data-route="margin"] .ct-chart-route, body[data-route="market"] .ct-chart-r
 .ct-pane-tabs button { height: 20px; padding: 0 .6rem; font-size: .75rem; color: var(--color-faint); border-radius: var(--radius-sm); white-space: nowrap; cursor: pointer; }
 .ct-pane-tabs button:hover { color: var(--color-text); }
 .ct-pane-tabs button[aria-selected="true"] { color: var(--color-text); background: color-mix(in oklab, var(--color-accent) 14%, transparent); }
+
+/* ===== Тема «Океан»: синяя палитра и моноширинный шрифт интерфейса (по мотивам inchart.app) ===== */
+:root[data-theme="ocean"] {
+  --color-bg: #0a131c; --color-surface: #0f1b27; --color-surface-2: #142433; --color-glass: #0c1721;
+  --color-border: #1a2b3b; --color-border-strong: #29415a;
+  --color-text: #dce8f2; --color-muted: #93a9bb; --color-faint: #647c90;
+  --color-accent: #2ec4a6; --color-accent-2: #7fe0cd;
+  --color-up: #19d98b; --color-down: #ff5468; --color-warn: #f2c14e; --color-ok: #3fb8a0;
+  --color-div-neutral: #14212d;
+  --font-sans: var(--font-mono);
+}
+:root[data-theme="ocean"] body { font-family: var(--font-mono); letter-spacing: -.005em; }
+.ct-theme-btn { width: 36px; height: 36px; display: grid; place-items: center; border-radius: var(--radius-sm); color: var(--color-faint); cursor: pointer; }
+.ct-theme-btn:hover { color: var(--color-text); }
+
+/* лента контекста над графиком */
+.ct-ctxbar { display: flex; align-items: flex-start; gap: .75rem; padding: 5px 12px; border-bottom: 1px solid var(--color-border); background: var(--color-bg); font-size: .75rem; line-height: 1.55; flex-shrink: 0; }
+.ct-ctx-toggle { color: var(--color-text); font-weight: 600; white-space: nowrap; cursor: pointer; }
+.ct-ctx-body { display: flex; flex-wrap: wrap; gap: 0 1.1rem; min-width: 0; }
+.ct-ctxbar[data-open="false"] .ct-ctx-body { display: none; }
+.cx-i { white-space: nowrap; color: var(--color-faint); }
+.cx-i i { font-style: normal; }
+.cx-i b { font-weight: 600; color: var(--color-text); font-family: var(--font-mono); }
+.cx-i b.up { color: var(--color-up); }
+.cx-i b.dn { color: var(--color-down); }
+body:not([data-route="chart"]) .ct-ctxbar { display: none; }
+
+/* правая панель: вкладки и раздел «Контекст» */
+.ct-dock-tabs { display: flex; gap: 2px; padding: 4px 10px 0; border-bottom: 1px solid var(--color-border); }
+.ct-dock-tabs button { padding: 6px 10px; font-size: .8rem; color: var(--color-faint); border-bottom: 2px solid transparent; cursor: pointer; }
+.ct-dock-tabs button[aria-selected="true"] { color: var(--color-text); border-bottom-color: var(--color-accent); }
+#dock-context { overflow-y: auto; padding: 0 10px 12px; }
+.cd-sec { border-bottom: 1px solid var(--color-border); }
+.cd-sec > summary { display: flex; justify-content: space-between; gap: .5rem; padding: 9px 2px; cursor: pointer; font-size: .8rem; font-weight: 600; color: var(--color-accent-2); list-style: none; }
+.cd-sec > summary::-webkit-details-marker { display: none; }
+.cd-sec > summary::before { content: '▸'; margin-right: .4rem; }
+.cd-sec[open] > summary::before { content: '▾'; }
+.cd-sec > summary span { flex: 1; }
+.cd-sec > summary i { font-style: normal; font-weight: 400; color: var(--color-faint); font-size: .72rem; }
+.cd-body { padding: 0 2px 10px; }
+.cd-t { width: 100%; font-size: .75rem; border-collapse: collapse; }
+.cd-t th { text-align: right; font-weight: 400; color: var(--color-faint); padding: 2px 4px; }
+.cd-t th:first-child, .cd-t td:first-child { text-align: left; }
+.cd-t td { text-align: right; padding: 3px 4px; font-family: var(--font-mono); color: var(--color-text); }
+.cd-t .up, .cd-body .up { color: var(--color-up); }
+.cd-t .dn, .cd-body .dn { color: var(--color-down); }
+.cd-note, .cd-empty { font-size: .7rem; color: var(--color-faint); line-height: 1.45; padding: 6px 4px 0; }
+
+.ct-data-chip { margin-left: auto; white-space: nowrap; font-size: .72rem; color: var(--color-warn); cursor: help; padding-left: .75rem; }
+.ct-data-chip[data-ok="true"] { color: var(--color-up); }

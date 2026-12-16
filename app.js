@@ -105,6 +105,7 @@
         }
         out.legendOpen = false; out.ctxOpen = false; out.cleanV2 = true;
       }
+      if (!out.ctxV3) { out.ctxOpen = true; out.ctxV3 = true; }
       if (!out.watch.demoAdded) {
         if (!out.watch.favorites.includes('demo:DEMOUSDT')) out.watch.favorites.push('demo:DEMOUSDT');
         out.watch.demoAdded = true;
@@ -230,7 +231,6 @@
         views.forEach((v) => v.pushOptions());
       });
       q('layers').addEventListener('click', (e) => {
-        if (e.target.closest('[data-ctx-toggle]')) { state.ctxOpen = !state.ctxOpen; save(); views.forEach((v) => v.pushOptions()); return; }
         const b = e.target.closest('[data-layer]');
         if (!b) return;
         const c = this.cell;
@@ -395,29 +395,7 @@
       if (c.market === 'demo') this.q('celltitle').setAttribute('data-demo', ''); else this.q('celltitle').removeAttribute('data-demo');
     }
 
-    /** Лента контекста: funding, базис, OI, ликвидации (только Binance USD-M). */
-    renderCtx(c) {
-      const el = this.q('ctx');
-      if (!el) return;
-      const tg = this.q('ctxtoggle');
-      if (tg) { tg.hidden = c.market !== 'futures'; tg.setAttribute('aria-pressed', state.ctxOpen ? 'true' : 'false'); }
-      if (c.market !== 'futures' || !window.CTCtx || !state.ctxOpen) { el.hidden = true; return; }
-      const d = window.CTCtx.get(c.symbol, () => { if (this.el.isConnected) this.renderCtx(c); });
-      el.hidden = false;
-      const f = (v, n) => (v === null || v === undefined || !isFinite(v) ? '—' : v.toLocaleString('ru-RU', { minimumFractionDigits: n, maximumFractionDigits: n }));
-      const sg = (v, n, suf) => (v === null || v === undefined || !isFinite(v) ? '—' : (v > 0 ? '+' : v < 0 ? '−' : '') + f(Math.abs(v), n) + suf);
-      const cl = (v) => (v > 0 ? 'ct-ctx-up' : v < 0 ? 'ct-ctx-dn' : '');
-      const cp = (v) => (v === null || v === undefined || !isFinite(v) ? '—' : v >= 1e9 ? f(v / 1e9, 2) + ' B' : v >= 1e6 ? f(v / 1e6, 1) + ' M' : v >= 1e3 ? f(v / 1e3, 0) + ' k' : f(v, 0));
-      if (!d) { el.innerHTML = '<span class="ct-ctx-i">Контекст: загрузка…</span>'; return; }
-      const item = (t, v, k, title) => '<span class="ct-ctx-i" title="' + title + '">' + t + ' <b class="' + (k || '') + '">' + v + '</b></span>';
-      el.innerHTML =
-        item('Funding', sg(d.funding === null ? null : d.funding * 100, 4, ' %'), cl(d.funding), 'Последняя ставка финансирования, за 8 ч') +
-        item('Базис', sg(d.basis, 3, ' %'), cl(d.basis), 'Mark / Index − 1') +
-        item('OI', cp(d.oi) + ' $', '', 'Открытый интерес, Binance USD-M') +
-        item('OI 1ч', sg(d.oi1h, 2, ' %'), cl(d.oi1h), 'Изменение открытого интереса за час') +
-        item('OI 24ч', sg(d.oi24h, 2, ' %'), cl(d.oi24h), 'Изменение открытого интереса за 24 часа') +
-        item('Ликв. 24ч', d.liq24 === null ? '—' : cp(d.liq24) + ' $', '', d.liq24 === null ? 'Серверный сбор ликвидаций недоступен или данных меньше 24 ч' : 'Лонги ' + cp(d.liqLong) + ' / шорты ' + cp(d.liqShort) + ' (все три биржи, данные сервера' + (d.liqCovered && d.liqCovered < 24 ? '; накоплено только ' + f(d.liqCovered, 1) + ' ч' : '') + ')');
-    }
+    renderCtx() { /* лента контекста теперь одна над графиком: renderCtxBar() */ }
 
     /** Переключатели слоёв и легенда: что именно показывает каждый слой. */
     syncLayerUI(layers, heatAlpha, c) {
@@ -527,7 +505,43 @@
   }
 
   // ================================================================ header
+  /** Лента контекста над графиком: монета активного графика. */
+  function renderCtxBar() {
+    const bar = $('#ctxbar');
+    if (!bar) return;
+    const c = cellState();
+    const open = state.ctxOpen !== false;
+    bar.setAttribute('data-open', open ? 'true' : 'false');
+    $('#ctxbar-toggle').setAttribute('aria-expanded', open ? 'true' : 'false');
+    const body = $('#ctxbar-body');
+    const isDemo = c.market === 'demo';
+    const coin = c.symbol.replace(/[-_]?USDT.*$/, '');
+    if (!open || isDemo || !window.CTCtx) { body.innerHTML = isDemo && open ? '<span class="cx-i"><i>DEMO: синтетический инструмент, рыночного контекста нет</i></span>' : ''; return; }
+    const d = window.CTCtx.get(coin, () => { if (document.body.getAttribute('data-route') === 'chart') renderCtxBar(); });
+    body.innerHTML = window.CTCtx.html(coin, d);
+  }
+  /** Чип состояния данных: котировки площадок + поток сделок активного графика. */
+  function renderDataChip() {
+    const chip = $('#data-chip');
+    if (!chip) return;
+    const v = activeView();
+    const c = cellState();
+    const items = [];
+    for (const k of ['futures', 'spot', 'bybit', 'okx']) items.push([D.VENUES[k].label, tickers.state[k] === 'live']);
+    const tr = v && v.engine ? v.engine.status.trades : null;
+    if (tr && c.market !== 'demo') items.push(['Поток сделок', tr === 'live']);
+    const bad = items.filter((x) => !x[1]);
+    chip.setAttribute('data-ok', bad.length ? 'false' : 'true');
+    chip.textContent = bad.length ? '● ' + bad.length + ' из ' + items.length + ' недоступны' : '● данные в порядке';
+    chip.title = items.map((x) => (x[1] ? '✓ ' : '✗ ') + x[0]).join('\n');
+  }
+  setInterval(() => { if (!document.hidden) { renderCtxBar(); renderDataChip(); } }, 30000);
+  setInterval(() => { if (!document.hidden) renderDataChip(); }, 5000);
+
   function syncHeader() {
+    renderCtxBar();
+    renderDataChip();
+    if (state.dock.open && state.dock.view === 'instruments' && state.dock.tab === 'ctx' && window.CTDock) window.CTDock.setCoin(cellState().symbol.replace(/[-_]?USDT.*$/, ''));
     const v = activeView();
     const c = cellState();
     $$('#tf-group [data-tf]').forEach((b) => b.setAttribute('aria-pressed', b.dataset.tf === c.tf ? 'true' : 'false'));
@@ -604,6 +618,12 @@
       save();
       syncDock();
       setTimeout(() => { const i = $('#tk-search'); i.focus(); i.select(); }, 30);
+    });
+    $('#ctxbar-toggle').addEventListener('click', () => { state.ctxOpen = state.ctxOpen === false; save(); renderCtxBar(); });
+    $('#theme-btn').addEventListener('click', () => {
+      const cur = document.documentElement.getAttribute('data-theme') === 'coal' ? 'coal' : 'ocean';
+      try { localStorage.setItem('cryptoterminal.theme', cur === 'ocean' ? 'coal' : 'ocean'); } catch (e) { /* */ }
+      location.reload();   // график читает цвета при старте
     });
     $('#bell-btn').addEventListener('click', (e) => { e.stopPropagation(); togglePop('alert-pop', $('#bell-btn'), true); });
 
@@ -958,10 +978,14 @@
     dock.hidden = !state.dock.open;
     dock.style.setProperty('--ct-dock-w', state.dock.width + 'px');
     const view = state.dock.view;
-    $('#dock-instruments').hidden = view !== 'instruments';
+    const ctxTab = view === 'instruments' && state.dock.tab === 'ctx';
+    $('#dock-instruments').hidden = view !== 'instruments' || ctxTab;
+    $('#dock-context').hidden = !ctxTab;
+    $('#dock-tabs').style.display = view === 'instruments' ? '' : 'none';
+    $$('[data-dock-tab]').forEach((b) => b.setAttribute('aria-selected', (b.dataset.dockTab === 'ctx') === ctxTab ? 'true' : 'false'));
     $('#dock-access').hidden = view !== 'access';
-    $('#dock-head-right').style.display = view === 'instruments' ? '' : 'none';
-    $('#dock-title').textContent = view === 'instruments' ? 'Инструменты' : 'Мой доступ';
+    $('#dock-head-right').style.display = view === 'instruments' && !ctxTab ? '' : 'none';
+    $('#dock-title').textContent = view === 'instruments' ? (ctxTab ? 'Контекст' : 'Инструменты') : 'Мой доступ';
     $$('[data-watch-mode]').forEach((b) => b.setAttribute('aria-pressed', b.dataset.watchMode === state.watch.mode ? 'true' : 'false'));
     syncRail();
     if (document.body.getAttribute('data-route') === 'chart') syncHeader();
@@ -970,11 +994,16 @@
 
   function updateDockDynamic() {
     if (!state.dock.open) return;
-    if (state.dock.view === 'instruments') renderTickers();
-    else renderAccess();
+    if (state.dock.view === 'instruments') {
+      if (state.dock.tab === 'ctx' && window.CTDock) {
+        window.CTDock.mount($('#dock-context'));
+        window.CTDock.start(cellState().symbol.replace(/[-_]?USDT.*$/, ''));
+      } else renderTickers();
+    } else renderAccess();
   }
 
   function bindDock() {
+    $$('[data-dock-tab]').forEach((b) => b.addEventListener('click', () => { state.dock.tab = b.dataset.dockTab; save(); syncDock(); }));
     $$('[data-watch-mode]').forEach((b) => b.addEventListener('click', () => {
       state.watch.mode = b.dataset.watchMode;
       save();

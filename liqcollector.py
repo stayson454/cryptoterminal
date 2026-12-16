@@ -108,6 +108,9 @@ class LiqCollector:
         if qty <= 0 or px <= 0:
             return
         sym = o.get('s', '')
+        # поток отдаёт и COIN-M (BTCUSD_PERP, …_261225): там количество в контрактах по 10/100 $, номинал считался бы неверно
+        if not (sym.endswith('USDT') or sym.endswith('USDC')):
+            return
         self._add('binance', sym, base_of(sym), 'long' if o.get('S') == 'SELL' else 'short', px, qty * px, int(o.get('T') or d.get('E') or time.time() * 1000))
 
     def _on_okx(self, text):
@@ -185,6 +188,8 @@ class LiqCollector:
                         r = json.loads(line)
                     except ValueError:
                         continue
+                    if r.get('ex') == 'binance' and '_' in str(r.get('b', '')):
+                        continue      # ранее записанные COIN-M события с неверным номиналом
                     if r['t'] / 1000 >= cut:
                         keep.append(line)
                         if r['t'] / 1000 >= time.time() - KEEP_MEM_S:
