@@ -526,3 +526,10 @@ body[data-route="margin"] .ct-chart-route, body[data-route="market"] .ct-chart-r
 .ct-layers { flex-wrap: wrap; }
 
 .mk-wide { grid-column: 1 / -1; }
+
+/* лента контекста над графиком */
+.ct-legend-row.ct-ctx { display: flex; flex-wrap: wrap; gap: 4px 12px; font-size: 11px; color: var(--color-text-muted, #8a93a3); }
+.ct-legend-row.ct-ctx[hidden] { display: none; }
+.ct-ctx-i b { color: var(--color-text); font-family: var(--font-mono); font-weight: 600; }
+.ct-ctx-i b.ct-ctx-up { color: var(--color-up); }
+.ct-ctx-i b.ct-ctx-dn { color: var(--color-down); }

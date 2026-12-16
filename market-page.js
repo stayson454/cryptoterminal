@@ -48,11 +48,11 @@
   }
   function load() { try { return JSON.parse(localStorage.getItem(STORE)) || {}; } catch (e) { return {}; } }
   const st = Object.assign({
-    tab: 'context', coin: 'BTC', optCoin: 'BTC',
+    tab: 'context', coin: 'BTC', optCoin: 'BTC', depthCoin: 'BTC',
     scr: { ex: 'all', minVol: 5, minChg: 0, fMin: '', fMax: '', q: '', sort: 'vol', dir: -1 },
     cal: { country: 'USD', impact: 'Medium' }
   }, load());
-  const save = () => { try { localStorage.setItem(STORE, JSON.stringify({ tab: st.tab, coin: st.coin, optCoin: st.optCoin, scr: st.scr, cal: st.cal })); } catch (e) { /* */ } };
+  const save = () => { try { localStorage.setItem(STORE, JSON.stringify({ tab: st.tab, coin: st.coin, optCoin: st.optCoin, depthCoin: st.depthCoin, scr: st.scr, cal: st.cal })); } catch (e) { /* */ } };
 
   const mod = {}; // состояние каждого блока: { state, ts, err, data }
   const setMod = (k, v) => { mod[k] = Object.assign(mod[k] || {}, v); render(); };
@@ -119,6 +119,50 @@
     const w = (Math.log(F) - Math.log(p.K)) / (Math.log(c.K) - Math.log(p.K));
     return p.iv + (c.iv - p.iv) * w;
   }
+  // --- RR25 / BF25 (Блэк-76 на форварде, r=0, σ=mark_iv, T по 365 дням)
+  function normCdf(x) {
+    const t = 1 / (1 + 0.2316419 * Math.abs(x));
+    const d = 0.3989422804014327 * Math.exp(-x * x / 2);
+    const p = d * t * (0.31938153 + t * (-0.356563782 + t * (1.781477937 + t * (-1.821255978 + t * 1.330274429))));
+    return x >= 0 ? 1 - p : p;
+  }
+  function bsDelta(F, K, T, sig, call) {
+    if (!(F > 0 && K > 0 && T > 0 && sig > 0)) return null;
+    const d1 = (Math.log(F / K) + sig * sig * T / 2) / (sig * Math.sqrt(T));
+    const n = normCdf(d1);
+    return call ? n : n - 1;
+  }
+  /** IV при |Δ|=0.25: линейная интерполяция по |Δ| между двумя страйками вне денег, окружающими 0.25 */
+  function ivAtDelta(F, T, smile, call, target) {
+    const pts = [];
+    for (const o of smile) {
+      if (!o.iv) continue;
+      if (call ? o.K < F : o.K > F) continue;
+      const d = bsDelta(F, o.K, T, o.iv / 100, call);
+      if (d === null) continue;
+      pts.push([Math.abs(d), o.iv]);
+    }
+    pts.sort((a, b) => a[0] - b[0]);
+    for (let i = 0; i + 1 < pts.length; i++) {
+      const a = pts[i]; const b = pts[i + 1];
+      if (a[0] <= target && target <= b[0] && b[0] > a[0]) return a[1] + (b[1] - a[1]) * (target - a[0]) / (b[0] - a[0]);
+    }
+    return null;
+  }
+  /** Постоянный срок 30 дней между двумя экспирациями вокруг него. IV — по полной дисперсии IV²·T, RR/BF — линейно по сроку. */
+  function constMaturity(exps, now, days) {
+    const T0 = days / 365;
+    const list = exps.filter((e) => e.T > 0).sort((a, b) => a.T - b.T);
+    let lo = null; let hi = null;
+    for (const e of list) { if (e.T <= T0) lo = e; if (e.T >= T0 && !hi) hi = e; }
+    if (!lo || !hi) return null;
+    if (lo === hi) return { iv: lo.iv, rr: lo.rr, bf: lo.bf, lo: lo.exp, hi: hi.exp };
+    const w = (T0 - lo.T) / (hi.T - lo.T);
+    const lin = (a, b) => (a === null || b === null ? null : a + (b - a) * w);
+    let iv = null;
+    if (lo.iv && hi.iv) { const v = (lo.iv * lo.iv * lo.T) + ((hi.iv * hi.iv * hi.T) - (lo.iv * lo.iv * lo.T)) * w; iv = Math.sqrt(v / T0); }
+    return { iv, rr: lin(lo.rr, hi.rr), bf: lin(lo.bf, hi.bf), lo: lo.exp, hi: hi.exp };
+  }
   async function loadOptions() {
     const cur = st.optCoin;
     try {
@@ -148,7 +192,13 @@
           for (const x of list) pay += x.oi * (x.cp === 'C' ? Math.max(0, S - x.K) : Math.max(0, x.K - S));
           if (pay < bestV) { bestV = pay; best = S; }
         }
-        exps.push({ exp, F, oiC, oiP, pc: oiC > 0 ? oiP / oiC : null, maxPain: best, iv: F ? atmIv(list, F) : null, oiUsd: (oiC + oiP) * (index || 0) });
+        const T = (exp - now) / (365 * 864e5);
+        const iv = F ? atmIv(list, F) : null;
+        const c25 = F ? ivAtDelta(F, T, list.filter((x) => x.cp === 'C'), true, 0.25) : null;
+        const p25 = F ? ivAtDelta(F, T, list.filter((x) => x.cp === 'P'), false, 0.25) : null;
+        const rr = c25 !== null && p25 !== null ? c25 - p25 : null;
+        const bf = c25 !== null && p25 !== null && iv !== null ? (c25 + p25) / 2 - iv : null;
+        exps.push({ T, c25, p25, rr, bf, exp, F, oiC, oiP, pc: oiC > 0 ? oiP / oiC : null, maxPain: best, iv: F ? atmIv(list, F) : null, oiUsd: (oiC + oiP) * (index || 0) });
       }
       exps.sort((a, b) => a.exp - b.exp);
       const oiC = rows.filter((x) => x.cp === 'C').reduce((s, x) => s + x.oi, 0);
@@ -165,7 +215,7 @@
       const last = cand.length ? cand[cand.length - 1] : null; // [ts, o, h, l, c]
       let prev = null;
       for (let i = cand.length - 1; i >= 0; i--) if (cand[i][0] <= (last ? last[0] : 0) - 864e5) { prev = cand[i]; break; }
-      setMod('opt', { ts: Date.now(), err: null, stale: 900, data: { cur, index, exps, pcOi: oiC > 0 ? oiP / oiC : null, pcVol: vC > 0 ? vP / vC : null, oiC, oiP, dvol: last ? last[4] : null, dvol24: last && prev ? last[4] - prev[4] : null, topC: top('C'), topP: top('P') } });
+      setMod('opt', { ts: Date.now(), err: null, stale: 900, data: { cur, index, exps, c30: constMaturity(exps, now, 30), pcOi: oiC > 0 ? oiP / oiC : null, pcVol: vC > 0 ? vP / vC : null, oiC, oiP, dvol: last ? last[4] : null, dvol24: last && prev ? last[4] - prev[4] : null, topC: top('C'), topP: top('P') } });
     } catch (e) { setMod('opt', { err: e.message }); }
   }
 
@@ -218,6 +268,68 @@
     return card('Киты Hyperliquid', m, body, 'Отслеживаются топ-' + (d ? d.params.leaderboard_top : 100) + ' счетов leaderboard и тейкеры крупных сделок; маркет-мейкеры (> ' + (d ? d.params.mm_positions : 25) + ' позиций) исключены. «Нетто» — только по отслеживаемым кошелькам, это не весь рынок. Время события — момент обнаружения при опросе, не момент сделки. Данные копит сервер, история после его перезапуска начинается заново.', true);
   }
 
+  // --- Глубина по биржам: REST-снимки стаканов, суммы заявок от середины до ±r
+  const DEPTH_BANDS = [0.0025, 0.005, 0.01, 0.03, 0.05, 0.1];
+  const DEPTH_SRC = [
+    { id: 'Binance', kind: 'fut', url: (c) => 'https://fapi.binance.com/fapi/v1/depth?symbol=' + c + 'USDT&limit=1000', parse: (j) => ({ b: j.bids, a: j.asks }) },
+    { id: 'Binance', kind: 'spot', url: (c) => 'https://api.binance.com/api/v3/depth?symbol=' + c + 'USDT&limit=5000', parse: (j) => ({ b: j.bids, a: j.asks }) },
+    { id: 'Bybit', kind: 'fut', url: (c) => 'https://api.bybit.com/v5/market/orderbook?category=linear&symbol=' + c + 'USDT&limit=500', parse: (j) => ({ b: j.result.b, a: j.result.a }) },
+    { id: 'Bybit', kind: 'spot', url: (c) => 'https://api.bybit.com/v5/market/orderbook?category=spot&symbol=' + c + 'USDT&limit=200', parse: (j) => ({ b: j.result.b, a: j.result.a }) },
+    { id: 'OKX', kind: 'fut', url: (c) => 'https://www.okx.com/api/v5/market/books?instId=' + c + '-USDT-SWAP&sz=400', parse: (j) => ({ b: j.data[0].bids, a: j.data[0].asks, ctVal: true }) },
+    { id: 'OKX', kind: 'spot', url: (c) => 'https://www.okx.com/api/v5/market/books?instId=' + c + '-USDT&sz=400', parse: (j) => ({ b: j.data[0].bids, a: j.data[0].asks }) }
+  ];
+  const okxCt = {};
+  async function okxCtVal(c) {
+    if (okxCt[c]) return okxCt[c];
+    const j = await getJSON('https://www.okx.com/api/v5/public/instruments?instType=SWAP&instId=' + c + '-USDT-SWAP');
+    const x = j.data && j.data[0]; if (!x) throw new Error('OKX: нет инструмента');
+    return (okxCt[c] = parseFloat(x.ctVal) * (parseFloat(x.ctMult) || 1));
+  }
+  async function loadDepth() {
+    const coin = st.depthCoin;
+    try {
+      const res = await Promise.all(DEPTH_SRC.map(async (src) => {
+        try {
+          const raw = src.parse(await getJSON(src.url(coin)));
+          const k = raw.ctVal ? await okxCtVal(coin) : 1;
+          const bids = raw.b.map((x) => [+x[0], +x[1] * k]).filter((x) => x[0] > 0 && x[1] > 0);
+          const asks = raw.a.map((x) => [+x[0], +x[1] * k]).filter((x) => x[0] > 0 && x[1] > 0);
+          if (!bids.length || !asks.length) throw new Error('пустой стакан');
+          const bb = Math.max.apply(null, bids.map((x) => x[0])); const ba = Math.min.apply(null, asks.map((x) => x[0]));
+          const mid = (bb + ba) / 2;
+          const floor = Math.min.apply(null, bids.map((x) => x[0])); const ceil = Math.max.apply(null, asks.map((x) => x[0]));
+          const bands = DEPTH_BANDS.map((r) => {
+            let B = 0; let A = 0;
+            for (const x of bids) if (x[0] >= mid * (1 - r)) B += x[0] * x[1];
+            for (const x of asks) if (x[0] <= mid * (1 + r)) A += x[0] * x[1];
+            return { r, B, A, ok: floor <= mid * (1 - r) && ceil >= mid * (1 + r) };
+          });
+          return { id: src.id, kind: src.kind, mid, bands, err: null };
+        } catch (e) { return { id: src.id, kind: src.kind, err: e.message }; }
+      }));
+      setMod('depth', { ts: Date.now(), err: res.every((x) => x.err) ? 'нет данных' : null, stale: 60, data: { coin, rows: res } });
+    } catch (e) { setMod('depth', { err: e.message }); }
+  }
+  function renderDepth() {
+    const m = mod.depth; const d = m && m.data;
+    const sel = '<div class="mk-seg" data-seg="depthCoin">' + ['BTC', 'ETH', 'SOL', 'XRP'].map((x) => '<button data-v="' + x + '" aria-pressed="' + (st.depthCoin === x) + '">' + x + '</button>').join('') + '</div>';
+    let body = '';
+    if (d) {
+      const sum = (rows, i) => { let B = 0; let A = 0; let ok = true; let n = 0; for (const r of rows) { if (r.err) continue; n++; B += r.bands[i].B; A += r.bands[i].A; if (!r.bands[i].ok) ok = false; } return n ? { B, A, ok } : null; };
+      const grp = [['Все', d.rows], ['Фьючерсы', d.rows.filter((r) => r.kind === 'fut')], ['Спот', d.rows.filter((r) => r.kind === 'spot')]];
+      body += '<div class="mk-tbl"><table><thead><tr><th>Группа</th>' + DEPTH_BANDS.map((r) => '<th>±' + nf(r * 100, r < 0.01 ? 2 : 0) + ' %</th>').join('') + '</tr></thead><tbody>' +
+        grp.map((g) => '<tr><td>' + g[0] + '</td>' + DEPTH_BANDS.map((r, i) => {
+          const x = sum(g[1], i); if (!x) return '<td>—</td>';
+          const imb = 100 * (x.B - x.A) / (x.B + x.A);
+          return '<td>' + (x.ok ? '' : '≥ ') + cmp(x.B + x.A) + ' <i class="' + cls(imb) + '">' + sgn(imb, 0) + ' %</i></td>';
+        }).join('') + '</tr>').join('') + '</tbody></table></div>';
+      body += '<div class="mk-tbl"><table><thead><tr><th>Биржа</th><th>Тип</th><th>Середина</th>' + DEPTH_BANDS.map((r) => '<th>±' + nf(r * 100, r < 0.01 ? 2 : 0) + ' %</th>').join('') + '</tr></thead><tbody>' +
+        d.rows.map((r) => r.err ? '<tr><td>' + r.id + '</td><td>' + (r.kind === 'fut' ? 'фьюч.' : 'спот') + '</td><td colspan="' + (DEPTH_BANDS.length + 1) + '">нет данных (' + esc(r.err) + ')</td></tr>' :
+          '<tr><td>' + r.id + '</td><td>' + (r.kind === 'fut' ? 'фьюч.' : 'спот') + '</td><td>' + nf(r.mid, r.mid < 100 ? 4 : 1) + '</td>' + r.bands.map((b) => '<td>' + (b.ok ? '' : '≥ ') + cmp(b.B + b.A) + ' <i class="' + cls(b.B - b.A) + '">' + sgn(100 * (b.B - b.A) / (b.B + b.A), 0) + ' %</i></td>').join('') + '</tr>').join('') + '</tbody></table></div>';
+    }
+    return card('Глубина по биржам ' + sel, m, body, 'Сумма заявок bid+ask в $ от середины стакана до ±r; цветной % — дисбаланс 100·(B−A)/(B+A) (плюс — больше бидов). «≥» — снимок биржи не дотягивается до края полосы, сумма занижена. Снимки: Binance fut 1000 / spot 5000 уровней, Bybit 500 / 200, OKX 400. В сумму входят только эти три биржи.', true);
+  }
+
   // --- карта ликвидаций (оценка) — расчёт в браузере по истории OI Binance USD-M
   function renderLiqMap() {
     const sym = st.optCoin + 'USDT';
@@ -266,17 +378,21 @@
         '<div><span>DVOL</span><b>' + nf(d.dvol, 2) + '</b><i class="' + cls(d.dvol24) + '">' + sgn(d.dvol24, 2) + ' за 24 ч</i></div>' +
         '<div><span>P/C по OI</span><b>' + nf(d.pcOi, 2) + '</b><i>путы ' + cmp(d.oiP) + ' / коллы ' + cmp(d.oiC) + '</i></div>' +
         '<div><span>P/C по объёму 24 ч</span><b>' + nf(d.pcVol, 2) + '</b><i>USD</i></div>' +
-        '<div><span>Индекс</span><b>' + nf(d.index, 0) + '</b><i>медиана estimated_delivery_price</i></div></div>';
-      t += '<div class="mk-tbl"><table><thead><tr><th>Экспирация (UTC)</th><th>Форвард</th><th>ATM IV, %</th><th>Max pain</th><th>P/C OI</th><th>OI, ' + d.cur + '</th><th>OI, $</th></tr></thead><tbody>' +
-        d.exps.slice(0, 12).map((e) => '<tr><td>' + new Date(e.exp).toISOString().slice(0, 10) + '</td><td>' + nf(e.F, 0) + '</td><td>' + nf(e.iv, 1) + '</td><td>' + nf(e.maxPain, 0) + '</td><td>' + nf(e.pc, 2) + '</td><td>' + cmp(e.oiC + e.oiP) + '</td><td>' + cmp(e.oiUsd) + '</td></tr>').join('') + '</tbody></table></div>';
+        '<div><span>Индекс</span><b>' + nf(d.index, 0) + '</b><i>медиана estimated_delivery_price</i></div>' +
+        '<div><span>30 дн.: ATM IV</span><b>' + (d.c30 ? nf(d.c30.iv, 1) : '—') + '</b><i>' + (d.c30 ? 'между ' + new Date(d.c30.lo).toISOString().slice(0, 10) + ' и ' + new Date(d.c30.hi).toISOString().slice(0, 10) : 'нет экспираций вокруг 30 дн.') + '</i></div>' +
+        '<div><span>30 дн.: RR25</span><b class="' + cls(d.c30 && d.c30.rr) + '">' + (d.c30 ? sgn(d.c30.rr, 2) : '—') + '</b><i>колл − пут, минус — путы дороже</i></div>' +
+        '<div><span>30 дн.: BF25</span><b class="' + cls(d.c30 && d.c30.bf) + '">' + (d.c30 ? sgn(d.c30.bf, 2) : '—') + '</b><i>кривизна улыбки</i></div></div>';
+      t += '<div class="mk-tbl"><table><thead><tr><th>Экспирация (UTC)</th><th>Форвард</th><th>ATM IV, %</th><th>RR25</th><th>BF25</th><th>Max pain</th><th>P/C OI</th><th>OI, ' + d.cur + '</th><th>OI, $</th></tr></thead><tbody>' +
+        d.exps.slice(0, 12).map((e) => '<tr><td>' + new Date(e.exp).toISOString().slice(0, 10) + '</td><td>' + nf(e.F, 0) + '</td><td>' + nf(e.iv, 1) + '</td><td class="' + cls(e.rr) + '">' + sgn(e.rr, 2) + '</td><td class="' + cls(e.bf) + '">' + sgn(e.bf, 2) + '</td><td>' + nf(e.maxPain, 0) + '</td><td>' + nf(e.pc, 2) + '</td><td>' + cmp(e.oiC + e.oiP) + '</td><td>' + cmp(e.oiUsd) + '</td></tr>').join('') + '</tbody></table></div>';
       t += '<div class="mk-lv"><b>Страйки с макс. OI (до 45 дн.)</b> коллы: ' + lvl(d.topC, 'mk-up') + ' · путы: ' + lvl(d.topP, 'mk-dn') + '</div>';
       return t;
-    })() : '', 'ATM IV — mark_iv на форварде (интерполяция по ln K, улыбка вне денег). Max pain — страйк с минимальной выплатой держателям. RR25/BF25 и постоянный срок 30 дней не перенесены.');
+    })() : '', 'ATM IV — mark_iv на форварде (интерполяция по ln K, улыбка вне денег). Max pain — страйк с минимальной выплатой держателям. Дельта — Блэк-76 (r=0, σ=mark_iv). RR25 = IV колла 25Δ − IV пута 25Δ; BF25 = среднее IV 25Δ − ATM IV (п.п.). 30 дней — интерполяция дисперсии IV²·T между соседними экспирациями.');
 
     const hl = mod.hl;
     h += card('Hyperliquid — деривативы (топ-20 по обороту)', hl, hl && hl.data ? '<div class="mk-tbl"><table><thead><tr><th>Монета</th><th>Марк</th><th>Funding, % / ч</th><th>Премия, %</th><th>OI, $</th><th>Оборот 24 ч, $</th></tr></thead><tbody>' +
       hl.data.map((r) => '<tr><td>' + esc(r.name) + '</td><td>' + nf(r.mark, r.mark < 10 ? 4 : 2) + '</td><td class="' + cls(r.funding) + '">' + sgn(r.funding, 4) + '</td><td class="' + cls(r.prem) + '">' + sgn(r.prem, 3) + '</td><td>' + cmp(r.oiUsd) + '</td><td>' + cmp(r.vol) + '</td></tr>').join('') + '</tbody></table></div>' : '',
       'Публичный API metaAndAssetCtxs. Киты — в отдельной карточке ниже.', true);
+    h += renderDepth();
     h += renderLiqMap();
     h += renderWhales();
     return h;
@@ -533,7 +649,7 @@
   }
 
   function refreshAll() {
-    if (st.tab === 'context') { loadFng(); loadPrem(); loadOptions(); loadHl(); loadWhales(); }
+    if (st.tab === 'context') { loadFng(); loadPrem(); loadOptions(); loadHl(); loadWhales(); loadDepth(); }
     if (st.tab === 'screener') loadScreener();
     if (st.tab === 'cal' && (!mod.cal || !mod.cal.ts || Date.now() - mod.cal.ts > 300000)) loadCal();
   }
@@ -545,7 +661,7 @@
       const seg = e.target.closest('[data-seg]button, .mk-seg button');
       if (seg) {
         const k = seg.parentElement.dataset.seg; st[k] = seg.dataset.v; save();
-        if (k === 'coin') { mod.prem = null; loadPrem(); } else { mod.opt = null; loadOptions(); }
+        if (k === 'coin') { mod.prem = null; loadPrem(); } else if (k === 'depthCoin') { mod.depth = null; loadDepth(); } else { mod.opt = null; loadOptions(); }
         render(); return;
       }
       const sort = e.target.closest('[data-sort]');
@@ -569,7 +685,7 @@
     setTimeout(() => { if (!liq.server) startLiq(); }, 4000); // запасной вариант: копим в браузере
     timers.push(setInterval(() => { if (st.tab === 'liq') loadLiqServer(); }, 10000));
     refreshAll(); render();
-    timers.push(setInterval(() => { if (st.tab === 'context') { loadPrem(); loadWhales(); } }, 15000));
+    timers.push(setInterval(() => { if (st.tab === 'context') { loadPrem(); loadWhales(); loadDepth(); } }, 15000));
     timers.push(setInterval(() => { if (st.tab === 'context') { loadFng(); loadOptions(); loadHl(); } }, 300000));
     timers.push(setInterval(() => { if (st.tab === 'screener') loadScreener(); }, 30000));
     timers.push(setInterval(() => { if (st.tab === 'cal') loadCal(); }, 600000));

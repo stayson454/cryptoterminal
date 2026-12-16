@@ -376,8 +376,31 @@
         ? '<i style="background:var(--color-surface-2)"></i><i style="background:var(--color-up)"></i>'
         : '<i style="background:var(--color-down)"></i><i style="background:var(--color-up)"></i>';
       this.syncLayerUI(layers, heatAlpha, c);
+      this.renderCtx(c);
       this.q('zone').textContent = state.tz === 'utc' ? 'UTC' : 'Местное';
       this.q('celltitle').textContent = c.symbol + ' · ' + (c.market === 'spot' ? 'спот' : c.market === 'okx' ? 'OKX своп' : c.market === 'bybit' ? 'Bybit' : 'фьючерсы') + ' · ' + D.TF_LABEL[c.tf];
+    }
+
+    /** Лента контекста: funding, базис, OI, ликвидации (только Binance USD-M). */
+    renderCtx(c) {
+      const el = this.q('ctx');
+      if (!el) return;
+      if (c.market !== 'futures' || !window.CTCtx) { el.hidden = true; return; }
+      const d = window.CTCtx.get(c.symbol, () => { if (this.el.isConnected) this.renderCtx(c); });
+      el.hidden = false;
+      const f = (v, n) => (v === null || v === undefined || !isFinite(v) ? '—' : v.toLocaleString('ru-RU', { minimumFractionDigits: n, maximumFractionDigits: n }));
+      const sg = (v, n, suf) => (v === null || v === undefined || !isFinite(v) ? '—' : (v > 0 ? '+' : v < 0 ? '−' : '') + f(Math.abs(v), n) + suf);
+      const cl = (v) => (v > 0 ? 'ct-ctx-up' : v < 0 ? 'ct-ctx-dn' : '');
+      const cp = (v) => (v === null || v === undefined || !isFinite(v) ? '—' : v >= 1e9 ? f(v / 1e9, 2) + ' B' : v >= 1e6 ? f(v / 1e6, 1) + ' M' : v >= 1e3 ? f(v / 1e3, 0) + ' k' : f(v, 0));
+      if (!d) { el.innerHTML = '<span class="ct-ctx-i">Контекст: загрузка…</span>'; return; }
+      const item = (t, v, k, title) => '<span class="ct-ctx-i" title="' + title + '">' + t + ' <b class="' + (k || '') + '">' + v + '</b></span>';
+      el.innerHTML =
+        item('Funding', sg(d.funding === null ? null : d.funding * 100, 4, ' %'), cl(d.funding), 'Последняя ставка финансирования, за 8 ч') +
+        item('Базис', sg(d.basis, 3, ' %'), cl(d.basis), 'Mark / Index − 1') +
+        item('OI', cp(d.oi) + ' $', '', 'Открытый интерес, Binance USD-M') +
+        item('OI 1ч', sg(d.oi1h, 2, ' %'), cl(d.oi1h), 'Изменение открытого интереса за час') +
+        item('OI 24ч', sg(d.oi24h, 2, ' %'), cl(d.oi24h), 'Изменение открытого интереса за 24 часа') +
+        item('Ликв. 24ч', d.liq24 === null ? '—' : cp(d.liq24) + ' $', '', d.liq24 === null ? 'Серверный сбор ликвидаций недоступен или данных меньше 24 ч' : 'Лонги ' + cp(d.liqLong) + ' / шорты ' + cp(d.liqShort) + ' (все три биржи, данные сервера' + (d.liqCovered && d.liqCovered < 24 ? '; накоплено только ' + f(d.liqCovered, 1) + ' ч' : '') + ')');
     }
 
     /** Переключатели слоёв и легенда: что именно показывает каждый слой. */
