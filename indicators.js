@@ -690,6 +690,72 @@
         return { vals: val(v, (x) => short(x) + ' $ (сумма)') + (parts.length ? ' · ' + parts.join(' · ') : '') };
       }
     },
+    netmid: {
+      cat: 'deriv', kind: 'pane', height: 72,
+      name: 'Нетто-покупки: заявки 100 тыс.–1 млн $',
+      desc: 'покупки минус продажи рыночными заявками 100 тыс.–1 млн $ · запись сервера, BTC/ETH/SOL',
+      defaults: {},
+      settings: [],
+      title() { return 'Нетто-покупки: заявки 100 тыс.–1 млн $, $'; },
+      cacheKey(r) { const e = r.engine; return 'nm' + (e && e.netBuy ? e.netBuy.map.size : 0) + ':' + (e ? e.candles.length : 0); },
+      series(r) {
+        const e = r.engine; const cs = r.candles(); const n = cs.length;
+        const v = new Float64Array(n).fill(NaN);
+        const nb = e && e.netBuy;
+        if (nb && nb.since) {
+          const now = Date.now();
+          for (let i = 0; i < n; i++) {
+            if (cs[i].t < nb.since) continue;
+            const x = nb.map.get(cs[i].t);
+            v[i] = x ? x[0] : (cs[i].t + e.tfMs <= now + e.tfMs ? 0 : NaN);
+          }
+        }
+        return { v, has: !!(nb && nb.since), ok: !!(e && e.market === 'futures' && /^(BTC|ETH|SOL)USDT$/.test(e.symbol)) };
+      },
+      range(r, inst, s, i0, i1) { const [a, b] = minmax([s.v], i0, i1); const m = Math.max(Math.abs(a), Math.abs(b), 1e5); return [-m, m]; },
+      fmtAxis(v) { return short(v); },
+      draw(r, ctx, pane, inst, s, i0, i1, yOf) {
+        r.zero(ctx, yOf(0));
+        r.hist(ctx, i0, i1, s.v, yOf, yOf(0), (i, x) => r.rgba(x >= 0 ? r.C.deltaPos : r.C.deltaNeg, 0.85));
+        if (!s.has) { ctx.fillStyle = r.rgba(r.C.faint, 0.9); ctx.font = '11px sans-serif'; ctx.fillText(s.ok ? 'пока нет записи сервера' : 'только BTC/ETH/SOL фьючерсы (запись на сервере)', 12, pane.h / 2); }
+      },
+      legend(r, inst, s, i) {
+        return { vals: val(s.v[i], (x) => signedFmt(x, (y) => short(y)) + ' $', true) };
+      }
+    },
+    netbig: {
+      cat: 'deriv', kind: 'pane', height: 72,
+      name: 'Нетто-покупки: заявки от 1 млн $',
+      desc: 'покупки минус продажи рыночными заявками от 1 млн $ · запись сервера, BTC/ETH/SOL',
+      defaults: {},
+      settings: [],
+      title() { return 'Нетто-покупки: заявки от 1 млн $, $'; },
+      cacheKey(r) { const e = r.engine; return 'nbg' + (e && e.netBuy ? e.netBuy.map.size : 0) + ':' + (e ? e.candles.length : 0); },
+      series(r) {
+        const e = r.engine; const cs = r.candles(); const n = cs.length;
+        const v = new Float64Array(n).fill(NaN);
+        const nb = e && e.netBuy;
+        if (nb && nb.since) {
+          const now = Date.now();
+          for (let i = 0; i < n; i++) {
+            if (cs[i].t < nb.since) continue;
+            const x = nb.map.get(cs[i].t);
+            v[i] = x ? x[1] : (cs[i].t + e.tfMs <= now + e.tfMs ? 0 : NaN);
+          }
+        }
+        return { v, has: !!(nb && nb.since), ok: !!(e && e.market === 'futures' && /^(BTC|ETH|SOL)USDT$/.test(e.symbol)) };
+      },
+      range(r, inst, s, i0, i1) { const [a, b] = minmax([s.v], i0, i1); const m = Math.max(Math.abs(a), Math.abs(b), 1e5); return [-m, m]; },
+      fmtAxis(v) { return short(v); },
+      draw(r, ctx, pane, inst, s, i0, i1, yOf) {
+        r.zero(ctx, yOf(0));
+        r.hist(ctx, i0, i1, s.v, yOf, yOf(0), (i, x) => r.rgba(x >= 0 ? r.C.deltaPos : r.C.deltaNeg, 0.85));
+        if (!s.has) { ctx.fillStyle = r.rgba(r.C.faint, 0.9); ctx.font = '11px sans-serif'; ctx.fillText(s.ok ? 'пока нет записи сервера' : 'только BTC/ETH/SOL фьючерсы (запись на сервере)', 12, pane.h / 2); }
+      },
+      legend(r, inst, s, i) {
+        return { vals: val(s.v[i], (x) => signedFmt(x, (y) => short(y)) + ' $', true) };
+      }
+    },
     funding: {
       cat: 'deriv', kind: 'pane', height: 72,
       name: 'Funding',
@@ -813,7 +879,7 @@
     }
   };
 
-  const ORDER = ['profile', 'zscore', 'depth', 'imbHeat', 'imbDyn', 'dom', 'zbands', 'dmi', 'smf', 'cvd', 'oi', 'oiex', 'funding', 'rsi', 'macd'];
+  const ORDER = ['profile', 'zscore', 'depth', 'imbHeat', 'imbDyn', 'dom', 'zbands', 'dmi', 'smf', 'cvd', 'oi', 'oiex', 'netmid', 'netbig', 'funding', 'rsi', 'macd'];
 
   let uidSeq = 0;
   function create(type, params) {

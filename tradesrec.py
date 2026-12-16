@@ -184,3 +184,18 @@ class TradeRec:
             rows = [r for r in self.big[sym] if r[0] >= t_from]
             since = self.since[sym]
         return {'since': since, 'min_usd': BIG_MIN_USD, 'rows': rows[-3000:]}
+
+    def netbuy(self, sym, tf_ms, t_from):
+        """Нетто-покупки рыночными заявками по свечам: класс «100 тыс.–1 млн $» и класс «от 1 млн $» (покупки минус продажи, $).
+        Считается из записанных крупных заявок; свеча без заявок отдаётся клиентом как 0 только внутри периода записи."""
+        if sym not in SYMS or tf_ms < 60000 or tf_ms % 60000:
+            return None
+        with self.lock:
+            rows = [r for r in self.big[sym] if r[0] >= t_from]
+            since = self.since[sym]
+        acc = {}
+        for t, buy, _p, _q, n in rows:
+            ct = t - t % tf_ms
+            a = acc.setdefault(ct, [0.0, 0.0])
+            a[1 if n >= 1_000_000 else 0] += n if buy else -n
+        return {'since': since, 'rows': [[ct, round(v[0], 2), round(v[1], 2)] for ct, v in sorted(acc.items())]}

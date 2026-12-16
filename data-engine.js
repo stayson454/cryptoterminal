@@ -760,6 +760,8 @@
       try {
         fetchJSON(API + '/api/liqmin?base=' + this.symbol.replace('USDT', '') + '&hours=48', 1)
           .then((r) => { if (gen === this.gen) this.liqMin = r.rows || []; }).catch(() => {});
+        fetchJSON(API + '/api/netbuy?symbol=' + this.symbol + '&tf=' + this.tfMs + '&from=' + from, 1)
+          .then((r) => { if (gen === this.gen) this.netBuy = { since: r.since, map: new Map((r.rows || []).map((x) => [x[0], [x[1], x[2]]])) }; }).catch(() => {});
         const [poc, big] = await Promise.all([
           fetchJSON(API + '/api/poc?symbol=' + this.symbol + '&tf=' + this.tfMs + '&from=' + from, 1),
           fetchJSON(API + '/api/big?symbol=' + this.symbol + '&from=' + from, 1)

@@ -533,6 +533,9 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                     return self._json(clean(HL.snapshot()))
                 if u.path == '/api/liq':
                     return self._json(LIQ.snapshot(float(q.get('hours', 48))))
+                if u.path == '/api/netbuy':
+                    r = TREC.netbuy(q.get('symbol', 'BTCUSDT').upper(), int(q.get('tf', 300000)), int(q.get('from', 0)))
+                    return self._json(r if r is not None else {'error': 'unsupported'}, 200 if r is not None else 400)
                 if u.path == '/api/oi':
                     return self._json(OIC.get(q.get('coin', 'BTC'), float(q.get('hours', 24))))
                 if u.path == '/api/liqmin':
