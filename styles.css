@@ -600,3 +600,4 @@ body:not([data-route="chart"]) .ct-ctxbar { display: none; }
 
 /* профиль объёма справа от графика, как у inchart */
 .ct-cell .ct-profile-col { order: 2; }
+.cd-set label{display:flex;justify-content:space-between;align-items:center;gap:8px;font-size:11px;margin:4px 0}.cd-set select{background:var(--color-card,#14202b);color:inherit;border:1px solid rgba(255,255,255,.15);border-radius:4px;padding:2px 4px}

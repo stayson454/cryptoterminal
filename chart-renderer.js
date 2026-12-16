@@ -712,6 +712,7 @@
       }
       if (L.liqmap) this._drawLiqMap(ctx);
       if (L.liqd) this._drawLiqDiamonds(ctx);
+      if (L.book) this._drawBook(ctx);
       if (L.walls !== false) this._drawWalls(ctx);
       if (L.big !== false) this._drawBigOrders(ctx);
       this._drawLastPriceLine(ctx);
@@ -1150,7 +1151,8 @@
       if (!vis.length) return;
       // порог «авто»: верхние 30 % суммарных кругов, но не меньше 250 тыс.
       const sorted = vis.map((v) => v.o.notional).sort((a, b) => a - b);
-      const thr = Math.max(250000, sorted[Math.floor(sorted.length * 0.7)] || 0);
+      const V = global.CTViz || {};
+      const thr = V.bigMin ? V.bigMin : Math.max(250000, sorted[Math.floor(sorted.length * 0.7)] || 0);
       vis = vis.filter((v) => v.o.notional >= thr);
       if (!vis.length) return;
       const mx = Math.max.apply(null, vis.map((v) => v.o.notional));
@@ -1164,7 +1166,7 @@
       for (const v of vis) {
         const r = 3 + (maxR - 3) * Math.sqrt(v.o.notional / mx);
         const col = v.o.buy ? [42, 169, 201] : [240, 138, 60];   // покупка — голубой, продажа — оранжевый
-        ctx.fillStyle = this.rgba(col, 0.32);
+        ctx.fillStyle = this.rgba(col, V.bigAlpha || 0.32);
         ctx.strokeStyle = this.rgba(col, 0.95);
         ctx.lineWidth = 1.2;
         ctx.beginPath();
@@ -1177,6 +1179,35 @@
           ctx.fillText(fmtCompact(v.o.notional), v.x, v.y);
         }
       }
+      ctx.restore();
+    }
+
+    /** «Стакан сейчас»: мини-полосы bid/ask у правого края графика (сумма лимитных заявок в корзинах 0,05 %). */
+    _drawBook(ctx) {
+      const g = this.engine && this.engine.lastBook;
+      if (!g) return;
+      const N = 60;                     // ±3 % от середины
+      let mx = 0;
+      for (let k = 0; k < N; k++) { mx = Math.max(mx, g.bid[k] > 0 ? g.bid[k] : 0, g.ask[k] > 0 ? g.ask[k] : 0); }
+      if (!mx) return;
+      const maxW = Math.min(90, this.plotW * 0.12);
+      ctx.save();
+      for (let k = 0; k < N; k++) {
+        for (const side of ['bid', 'ask']) {
+          const v = g[side][k];
+          if (!(v > 0)) continue;
+          const p = g.mid * (1 + (side === 'ask' ? 1 : -1) * (k + 0.5) * g.step / 100);
+          const y = this.yOf(p);
+          if (y < 0 || y > this.mainH) continue;
+          const w = Math.max(1, maxW * v / mx);
+          ctx.fillStyle = side === 'bid' ? 'rgba(42,169,201,0.55)' : 'rgba(240,138,60,0.55)';
+          ctx.fillRect(this.plotW - w, y - 1.5, w, 3);
+        }
+      }
+      ctx.fillStyle = this.rgba(this.C.faint, 0.9);
+      ctx.font = '9px ' + (this.C && this.C.mono ? this.C.mono : 'monospace');
+      ctx.textAlign = 'right';
+      ctx.fillText('стакан: макс ' + fmtCompact(mx) + ' $ / 0,05 %', this.plotW - 4, this.mainH - 4);
       ctx.restore();
     }
 
@@ -1195,7 +1226,7 @@
         if (!g) { g = { lo: 0, sh: 0 }; agg.set(ct, g); }
         g.lo += r[1]; g.sh += r[2];
       }
-      const minUsd = 200000;
+      const minUsd = (global.CTViz && global.CTViz.liqMin) || 200000;
       const byT = new Map(cs.map((c) => [c.t, c]));
       const items = [];
       for (const [t, g] of agg) {

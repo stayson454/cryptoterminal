@@ -427,6 +427,7 @@
       }
       if (layers.poc) parts.push('<b>POC — цена свечи с наибольшим объёмом сделок</b>: светлая засечка на каждой свече (только там, где есть реальные сделки)');
       if (layers.big) parts.push('<b>Крупные — рыночные заявки тейкеров</b> (сведённые исполнения): ' + sw('--color-up', 'покупка') + ' ' + sw('--color-down', 'продажа') + ' · радиус ~ √суммы, показаны верхние 20 %');
+      if (layers.book) parts.push('<b>Стакан</b> — полосы лимитных заявок у правого края: ' + sw('--color-up', 'bid') + ' / ' + sw('--color-down', 'ask') + ', ±3 % от цены, масштаб подписан внизу.');
       if (layers.liqd) parts.push('<b>Ликвидации ◆</b> — реальные, по минутам (Binance+Bybit+OKX): ромб под свечой — ликвидированы лонги, над свечой — шорты; от 200 тыс. $ за свечу.');
       if (layers.liqmap) parts.push('<b>Ликвидации — ОЦЕНКА</b> по изменениям открытого интереса (модель, не реальные позиции): ' + sw('--color-down', 'лонги (при падении)') + ' ' + sw('--color-up', 'шорты (при росте)') + ' · плечи 10–100×, mmr 0,5 %, история 7 дн.');
       if (layers.walls) parts.push('<b>Стенки — крупные лимитные заявки</b> (бакет ≥ 2× медианы окна): линия от появления до исчезновения, жирнее = крупнее; «стоит» — подпись у края');
@@ -1499,6 +1500,8 @@
     startHealthChecks();
     window.CTApp = {
       get state() { return state; }, views, tickers,
+      get engine() { const v = activeView(); return v ? v.engine : null; },
+      redraw() { views.forEach((v) => { try { v.renderer.requestDraw(true); } catch (e) { /* ещё не создан */ } }); },
       /** Открыть график Binance USD-M по символу (из скринера). */
       openChart(symbol) {
         const c = cellState();

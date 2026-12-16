@@ -469,7 +469,7 @@
     const ka = Math.min(BUCKETS, Math.floor(askReach / BUCKET_PCT));
     for (let k = kb; k < BUCKETS; k++) bid[k] = -1;
     for (let k = ka; k < BUCKETS; k++) ask[k] = -1;
-    return { mid, bid, ask, bestBid, bestAsk };
+    return { mid, bid, ask, bestBid, bestAsk, step: BUCKET_PCT };
   }
 
   function bandSums(grid, out, offset) {

@@ -12,7 +12,8 @@
   const cl = (v) => (v > 0 ? 'up' : v < 0 ? 'dn' : '');
   const ago = (t) => { const m = Math.round((Date.now() - t) / 60000); return m < 1 ? 'сейчас' : m < 60 ? m + ' мин' : Math.round(m / 60) + ' ч'; };
 
-  const S = { liq: null, hl: null, opt: null, optCoin: null, open: { liq: true, whales: false, opt: false, lvl: true }, err: {} };
+  window.CTViz = Object.assign({ bigMin: 0, bigAlpha: 0.32, liqMin: 200000 }, (() => { try { return JSON.parse(localStorage.getItem('cryptoterminal.viz')) || {}; } catch (e) { return {}; } })());
+  const S = { liq: null, hl: null, opt: null, optCoin: null, open: { liq: true, tape: true, set: false, whales: false, opt: false, lvl: true }, err: {} };
   let root = null; let coin = 'BTC'; let timer = null; let loading = {};
 
   async function getJ(u) { const r = await fetch(u, { cache: 'no-store' }); if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); }
@@ -47,6 +48,25 @@
           '<div class="cd-note">«≥» — сервер накопил меньше данных, чем окно. Binance, OKX и Bybit; считается с момента старта сборщика.</div>';
       }
       h += sec('liq', 'Ликвидации по рынку', meta, b);
+    }
+    // лента крупных заявок активного графика
+    {
+      const e = window.CTApp && window.CTApp.engine;
+      const all = e && e.bigOrders ? e.bigOrders.filter((o) => o.notional >= 250000).slice(-14).reverse() : [];
+      const tm = (t) => new Date(t).toTimeString().slice(0, 8);
+      const b = all.length ? '<table class="cd-t"><thead><tr><th>Время</th><th>Сторона</th><th>Цена</th><th>Сумма</th></tr></thead><tbody>' +
+        all.map((o) => '<tr><td>' + tm(o.t) + '</td><td class="' + (o.buy ? 'up' : 'dn') + '">' + (o.buy ? 'покупка' : 'продажа') + '</td><td>' + f(o.price, 1) + '</td><td>' + cmp(o.notional) + ' $</td></tr>').join('') + '</tbody></table>' +
+        '<div class="cd-note">Сведённые рыночные заявки от 250 тыс. $ на графике, который открыт сейчас.</div>' : '<div class="cd-empty">крупных заявок пока нет (лента копится, пока график открыт)</div>';
+      h += sec('tape', 'Лента крупных заявок', e ? e.symbol : '', b);
+    }
+    // настройки слоёв
+    {
+      const V = window.CTViz;
+      const opt = (arr, cur, fmt) => arr.map((x) => '<option value="' + x + '"' + (+x === +cur ? ' selected' : '') + '>' + fmt(x) + '</option>').join('');
+      const b = '<div class="cd-set"><label>Крупные заявки: минимум <select data-viz="bigMin">' + opt([0, 250000, 500000, 1000000, 2000000], V.bigMin, (x) => x ? cmp(x) + ' $' : 'авто') + '</select></label>' +
+        '<label>Заливка кругов <select data-viz="bigAlpha">' + opt([0.15, 0.32, 0.5, 0.7], V.bigAlpha, (x) => Math.round(x * 100) + ' %') + '</select></label>' +
+        '<label>Ромбы ликвидаций: минимум <select data-viz="liqMin">' + opt([50000, 200000, 500000, 1000000], V.liqMin, (x) => cmp(x) + ' $') + '</select></label></div>';
+      h += sec('set', 'Настройки слоёв', '', b);
     }
     // киты
     {
@@ -98,13 +118,18 @@
   function mount(el) {
     if (root === el) return;
     root = el;
+    root.addEventListener('change', (e) => {
+      const k = e.target.dataset && e.target.dataset.viz; if (!k) return;
+      window.CTViz[k] = +e.target.value; try { localStorage.setItem('cryptoterminal.viz', JSON.stringify(window.CTViz)); } catch (x) { /* нет места */ }
+      if (window.CTApp) window.CTApp.redraw();
+    });
     root.addEventListener('toggle', (e) => { const d = e.target.closest('details[data-k]'); if (d) S.open[d.dataset.k] = d.open; }, true);
   }
   function start(c) {
     coin = c || 'BTC';
     render();
     loadAll();
-    if (!timer) timer = setInterval(() => { if (!document.hidden && root && !root.closest('[hidden]')) loadAll(); }, 30000);
+    if (!timer) timer = setInterval(() => { if (!document.hidden && root && !root.closest('[hidden]')) loadAll(); }, 15000);
   }
   function setCoin(c) { if (c !== coin) { coin = c; render(); loadAll(); } }
 
