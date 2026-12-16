@@ -713,6 +713,7 @@
       if (L.liqmap) this._drawLiqMap(ctx);
       if (L.liqd) this._drawLiqDiamonds(ctx);
       if (L.book) this._drawBook(ctx);
+      if (L.bounce) this._drawBounce(ctx);
       if (L.hlliq) this._drawHlLiq(ctx);
       if (L.walls !== false) this._drawWalls(ctx);
       if (L.big !== false) this._drawBigOrders(ctx);
@@ -1221,6 +1222,57 @@
         ctx.lineWidth = 2;
         ctx.beginPath(); ctx.moveTo(this.plotW - 26, o.y); ctx.lineTo(this.plotW, o.y); ctx.stroke();
         ctx.fillText('HL ' + (o.p.side === 'long' ? 'лонг' : 'шорт') + ' ' + fmtCompact(o.p.value), this.plotW - 30, o.y);
+      }
+      ctx.restore();
+    }
+
+    /** Сигналы отскока (исследовательский фильтр, не совет):
+        ▼ — закрытие свечи ≥1,5 % ниже максимума предыдущих 12 свечей (первая в серии);
+        ▲ — в течение 6 свечей после ▼: доля тейкер-покупок ≥62 %, зелёная свеча, объём ≥1,5× медианы 20 свечей (≥70 % и ≥2,5× — сильный).
+        Без тейкер-объёма (Bybit/OKX) ▲ не рисуем. */
+    _drawBounce(ctx) {
+      const e = this.engine;
+      const cs = e && e.candles;
+      ctx.save();
+      ctx.font = '10px ' + (this.C && this.C.mono ? this.C.mono : 'monospace');
+      ctx.textAlign = 'left';
+      ctx.fillStyle = this.rgba(this.C.faint, 0.95);
+      ctx.fillText('Сигналы отскока — исследовательский фильтр, не совет', 12, 14);
+      if (!cs || cs.length < 25) { ctx.restore(); return; }
+      const tf = e.tfMs || 60000;
+      const n = cs.length;
+      const marks = [];
+      let lastDrop = -99;
+      let armed = -99;
+      for (let i = 13; i < n; i++) {
+        const c = cs[i];
+        let hh = 0;
+        for (let j = i - 12; j < i; j++) if (cs[j].h > hh) hh = cs[j].h;
+        const drop = c.c <= hh * 0.985;
+        if (drop && i - lastDrop > 1) { marks.push({ i, k: 'd' }); armed = i; }
+        if (drop) lastDrop = i;
+        if (i - armed >= 1 && i - armed <= 6 && isFinite(c.buy) && c.v > 0 && c.c > c.o) {
+          const vs = []; for (let j = i - 20; j < i; j++) if (j >= 0) vs.push(cs[j].v);
+          vs.sort((a, b) => a - b);
+          const med = vs[Math.floor(vs.length / 2)] || 0;
+          const bs = c.buy / c.v;
+          if (med > 0 && bs >= 0.62 && c.v >= 1.5 * med) {
+            marks.push({ i, k: bs >= 0.7 && c.v >= 2.5 * med ? 'S' : 'u' });
+            armed = -99;
+          }
+        }
+      }
+      for (const m of marks) {
+        const c = cs[m.i];
+        const x = this._tx(c.t + tf / 2);
+        if (x < 0 || x > this.plotW) continue;
+        const y = this.yOf(c.l) + 12;
+        if (y < 0 || y > this.mainH) continue;
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.font = (m.k === 'S' ? 'bold 15px ' : '12px ') + 'sans-serif';
+        if (m.k === 'd') { ctx.fillStyle = 'rgba(240,90,90,0.95)'; ctx.fillText('▼', x, this.yOf(c.h) - 10); }
+        else { ctx.fillStyle = m.k === 'S' ? 'rgba(60,220,140,1)' : 'rgba(60,200,130,0.85)'; ctx.fillText('▲', x, y); }
       }
       ctx.restore();
     }
