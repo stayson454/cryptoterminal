@@ -21,7 +21,7 @@ REPO = sys.argv[1] if len(sys.argv) > 1 else 'stayson454/cryptoterminal'
 OUT = os.path.join(ROOT, '.publish')
 SITE_FILES = [
     'index.html', 'styles.css',
-    'storage-db.js', 'data-engine.js', 'chart-renderer.js', 'indicators.js', 'margin-page.js', 'app.js',
+    'storage-db.js', 'data-engine.js', 'chart-renderer.js', 'indicators.js', 'margin-page.js', 'market-page.js', 'app.js',
     'site-config.js', 'server.py', 'publish.py', 'README.md', '.gitignore', '.gitattributes', '.nojekyll',
     'deploy/setup.sh',
 ]
