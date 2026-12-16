@@ -123,6 +123,30 @@
     }
     return { pts: ent.pts, ver: ent.ver, err: ent.err };
   }
+
+  // ------------------------------------------------ OI по биржам (запись сервера, BTC/ETH/SOL)
+  const OIX = new Map();
+  const OIX_EX = ['Binance', 'Bybit', 'OKX', 'Bitget', 'Gate', 'Hyperliquid'];
+  const OIX_COL = { Binance: [240, 185, 11], Bybit: [247, 166, 0], OKX: [200, 205, 215], Bitget: [0, 200, 200], Gate: [90, 140, 255], Hyperliquid: [90, 230, 170] };
+  function oiExData(r) {
+    const e = r.engine;
+    if (!e || e.market !== 'futures' || !/^(BTC|ETH|SOL)USDT$/.test(e.symbol)) return { pts: null, note: 'только BTC/ETH/SOL фьючерсы (запись на сервере)' };
+    const coin = e.symbol.replace('USDT', '');
+    let ent = OIX.get(coin);
+    if (!ent) { ent = { pts: null, ver: 0, ts: 0, busy: false, err: null, rs: new Set() }; OIX.set(coin, ent); }
+    ent.rs.add(r);
+    if (!ent.busy && Date.now() - ent.ts > 60000) {
+      ent.busy = true; ent.ts = Date.now();
+      const cfg = window.CT_CONFIG || {};
+      const st = /\.github\.io$/.test(location.hostname) || location.protocol === 'file:';
+      const API = st ? String(cfg.marginApi || '').replace(/\/+$/, '') : '';
+      if (st && !API) { ent.busy = false; ent.err = 'сервер не настроен'; return { pts: null, err: ent.err }; }
+      fetch(API + '/api/oi?coin=' + coin + '&hours=72', { cache: 'no-store' }).then((x) => { if (!x.ok) throw new Error('HTTP ' + x.status); return x.json(); })
+        .then((j) => { ent.pts = (j.rows || []).map((x) => ({ t: x[0], ex: x[1] })); ent.err = null; })
+        .catch((er) => { ent.err = er.message; }).then(() => { ent.busy = false; ent.ver++; ent.rs.forEach((x) => x.requestDraw(true)); });
+    }
+    return { pts: ent.pts, ver: ent.ver, err: ent.err };
+  }
   /** Значение на каждую свечу: последняя точка не позже конца свечи; до первой точки — NaN. */
   function alignDeriv(cs, tfMs, pts, field) {
     const out = new Float64Array(cs.length).fill(NaN);
@@ -623,6 +647,49 @@
       }
     },
 
+
+    oiex: {
+      cat: 'deriv', kind: 'pane', height: 96,
+      name: 'Открытый интерес по биржам',
+      desc: 'Binance, Bybit, OKX, Bitget, Gate, Hyperliquid · $ · запись сервера, BTC/ETH/SOL',
+      defaults: {},
+      settings: [],
+      title() { return 'ОИ по биржам, $'; },
+      cacheKey(r) { const d = oiExData(r); return 'oix' + (d.ver || 0); },
+      series(r) {
+        const d = oiExData(r);
+        const cs = r.candles();
+        const tf = r.engine.tfMs;
+        const n = cs.length;
+        const tot = new Float64Array(n).fill(NaN);
+        const per = {};
+        OIX_EX.forEach((x) => { per[x] = new Float64Array(n).fill(NaN); });
+        if (d.pts && d.pts.length) {
+          let j = -1;
+          for (let i = 0; i < n; i++) {
+            const end = cs[i].t + tf;
+            while (j + 1 < d.pts.length && d.pts[j + 1].t <= end) j++;
+            if (j >= 0 && end - d.pts[j].t < Math.max(tf, 180000)) {
+              let sum = 0; let cnt = 0;
+              OIX_EX.forEach((x) => { const v = d.pts[j].ex[x]; if (isFinite(v)) { per[x][i] = v; sum += v; cnt++; } });
+              if (cnt) tot[i] = sum;
+            }
+          }
+        }
+        return { tot, per, note: d.note, err: d.err, has: !!(d.pts && d.pts.length) };
+      },
+      range(r, inst, s, i0, i1) { return minmax([s.tot], i0, i1); },
+      fmtAxis(v) { return short(v); },
+      draw(r, ctx, pane, inst, s, i0, i1, yOf) {
+        r.line(ctx, i0, i1, s.tot, yOf, r.rgba(r.C.s1, 0.95), 1.6);
+        if (!s.has) { ctx.fillStyle = r.rgba(r.C.faint, 0.9); ctx.font = '11px sans-serif'; ctx.fillText(s.note || (s.err ? 'нет данных: ' + s.err : 'пока нет записи (сервер копит с момента запуска)'), 12, pane.h / 2); }
+      },
+      legend(r, inst, s, i) {
+        const v = s.tot[i];
+        const parts = OIX_EX.filter((x) => isFinite(s.per[x][i])).map((x) => x + ' ' + short(s.per[x][i]));
+        return { vals: val(v, (x) => short(x) + ' $ (сумма)') + (parts.length ? ' · ' + parts.join(' · ') : '') };
+      }
+    },
     funding: {
       cat: 'deriv', kind: 'pane', height: 72,
       name: 'Funding',
@@ -746,7 +813,7 @@
     }
   };
 
-  const ORDER = ['profile', 'zscore', 'depth', 'imbHeat', 'imbDyn', 'dom', 'zbands', 'dmi', 'smf', 'cvd', 'oi', 'funding', 'rsi', 'macd'];
+  const ORDER = ['profile', 'zscore', 'depth', 'imbHeat', 'imbDyn', 'dom', 'zbands', 'dmi', 'smf', 'cvd', 'oi', 'oiex', 'funding', 'rsi', 'macd'];
 
   let uidSeq = 0;
   function create(type, params) {

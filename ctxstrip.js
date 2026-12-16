@@ -103,6 +103,15 @@
         const n = (h.net || []).find((x) => x.coin === c);
         out.whale = n ? { net: n.net, long: n.long, short: n.short, n: n.n } : null;
       }),
+      j(API + '/api/oi?coin=' + c + '&hours=25').then((o) => {
+        const rows = o.rows || [];
+        if (!rows.length) return;
+        const sum = (r) => Object.values(r[1]).reduce((a, b) => a + b, 0);
+        const last = rows[rows.length - 1];
+        out.oiAll = sum(last); out.oiAllN = Object.keys(last[1]).length;
+        const ago = rows.find((r) => r[0] >= last[0] - 3600e3 - 90e3);
+        if (ago && last[0] - ago[0] >= 3300e3) out.oiAll1h = pct(out.oiAll, sum(ago));
+      }).catch(() => {}),
       j(API + '/api/calendar').then((cal) => {
         const now = Date.now();
         const list = (cal.events || cal || []).map((e) => ({ t: new Date(e.date || e.time || e.ts).getTime(), title: e.title || e.name, impact: String(e.impact || '').toLowerCase(), country: e.country })).filter((e) => e.t > now && /high/.test(e.impact) && (!e.country || e.country === 'USD')).sort((a, b) => a.t - b.t);
@@ -159,6 +168,7 @@
     h += it('Корея', sg(d.kr, 2, ' %'), cl(d.kr), 'Upbit в KRW по курсу KRW-USDT к споту Binance');
     h += it('F&G', d.fng === null ? '—' : d.fng + ' ' + (d.fngText || ''), '', 'Индекс страха и жадности alternative.me, 0 — крайний страх, 100 — крайняя жадность');
     h += it('OI', d.oi === null ? '—' : cmp(d.oi) + ' ' + d.coin, '', 'Открытый интерес перпетуалов в монетах; бирж с историей: ' + d.oiN + ' (Binance и Bybit; у остальных бирж история недоступна из браузера)');
+    if (d.oiAll) h += it('OI все биржи', cmp(d.oiAll) + ' $' + (d.oiAll1h !== undefined && d.oiAll1h !== null ? ' ' + sg(d.oiAll1h, 2, ' %') : ''), d.oiAll1h > 0 ? 'up' : d.oiAll1h < 0 ? 'dn' : '', 'Сумма открытого интереса ' + d.oiAllN + ' бирж (Binance, Bybit, OKX, Bitget, Gate, Hyperliquid) в $; записывает наш сервер, изменение за час появляется, когда накоплен час данных');
     h += it('1ч', sg(d.oi1h, 2, ' %'), cl(d.oi1h), 'Изменение OI за час');
     h += it('24ч', sg(d.oi24h, 2, ' %'), cl(d.oi24h), 'Изменение OI за 24 часа');
     if (d.sig1h || d.sig4h) {

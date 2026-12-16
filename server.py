@@ -40,6 +40,7 @@ import urllib.request
 from hlwhales import HlWhales
 from notifier import Notifier
 from tradesrec import TradeRec
+from oicollector import OICollector
 from liqcollector import LiqCollector
 
 ROOT = os.path.dirname(os.path.abspath(__file__))
@@ -532,6 +533,8 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                     return self._json(clean(HL.snapshot()))
                 if u.path == '/api/liq':
                     return self._json(LIQ.snapshot(float(q.get('hours', 48))))
+                if u.path == '/api/oi':
+                    return self._json(OIC.get(q.get('coin', 'BTC'), float(q.get('hours', 24))))
                 if u.path == '/api/liqmin':
                     return self._json(LIQ.by_base(q.get('base', 'BTC'), float(q.get('hours', 48))))
                 if u.path == '/api/poc':
@@ -571,6 +574,7 @@ LIQ = None
 HL = None
 NOTIFY = None
 TREC = None
+OIC = None
 
 
 def calendar_get():
@@ -637,6 +641,9 @@ def main():
     global TREC
     TREC = TradeRec(DATA_DIR)
     TREC.start()
+    global OIC
+    OIC = OICollector(DATA_DIR)
+    OIC.start()
     global HL
     HL = HlWhales()
     HL.on_event = NOTIFY.on_whale_event
