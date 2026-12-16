@@ -541,3 +541,9 @@ body[data-route="margin"] .ct-chart-route, body[data-route="market"] .ct-chart-r
 .ct-cell:hover .ct-legend .ct-layers, .ct-cell:hover .ct-legend .ct-ctx, .ct-legend .ct-layers:focus-within { opacity: 1; }
 .ct-legend-row { font-size: .8rem; }
 .ct-lay { font-size: .75rem; height: 22px; }
+
+/* вкладки нижних панелей */
+.ct-pane-tabs { position: absolute; left: 0; height: 24px; display: flex; align-items: center; gap: 2px; padding: 0 6px; background: var(--color-bg); border-top: 1px solid var(--color-border); pointer-events: auto; overflow-x: auto; scrollbar-width: none; }
+.ct-pane-tabs button { height: 20px; padding: 0 .6rem; font-size: .75rem; color: var(--color-faint); border-radius: var(--radius-sm); white-space: nowrap; cursor: pointer; }
+.ct-pane-tabs button:hover { color: var(--color-text); }
+.ct-pane-tabs button[aria-selected="true"] { color: var(--color-text); background: color-mix(in oklab, var(--color-accent) 14%, transparent); }

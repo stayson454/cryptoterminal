@@ -18,6 +18,7 @@
   const NB = D.NB;
   const Z_BANDS = D.Z_BANDS;
   const BUCKETS = D.BUCKETS;
+  const TAB_H = 24;
   const BUCKET_PCT = D.BUCKET_PCT;
   const DELTA_RANGES = D.DELTA_RANGES;
   const DOM_RANGES = D.DOM_RANGES;
@@ -339,20 +340,34 @@
         const def = global.CTIndicators.DEFS[inst.type];
         if (def && def.kind === 'pane') subs.push({ inst, def, h: def.height });
       }
+      // вкладки нижних панелей: при нескольких панелях видна одна, остальные — вкладками
+      this.paneTabs = [];
+      if (subs.length > 1 && this.opt.paneTabs !== false) {
+        this.paneTabs = subs.map((x) => ({ uid: x.inst.uid, name: x.def.name }));
+        const chosen = subs.find((x) => x.inst.uid === this.activePaneUid) || subs[0];
+        this.activePaneUid = chosen.inst.uid;
+        chosen.h = Math.max.apply(null, subs.map((x) => x.def.height));
+        subs.length = 0;
+        subs.push(chosen);
+      }
+      const tabH = this.paneTabs.length ? TAB_H : 0;
       let subH = 0;
       for (const s of subs) subH += s.h;
       // при нехватке высоты подпанели сжимаются, но не меньше 48 px
       const minMain = 140;
-      if (H - TIME_H - subH < minMain && subs.length) {
-        const avail = Math.max(subs.length * 48, H - TIME_H - minMain);
+      if (H - TIME_H - tabH - subH < minMain && subs.length) {
+        const avail = Math.max(subs.length * 48, H - TIME_H - tabH - minMain);
         const k = avail / subH;
         subH = 0;
         for (const s of subs) { s.h = Math.max(48, Math.floor(s.h * k)); subH += s.h; }
       }
+      subH += tabH;
       const mainH = Math.max(80, H - TIME_H - subH);
       const old = new Map((this.panes || []).map((p) => [p.id, p]));
       const panes = [{ id: 'main', y: 0, h: mainH }];
       let y = mainH;
+      this.tabsY = this.paneTabs.length ? mainH : null;
+      if (this.paneTabs.length) y += TAB_H;
       for (const s of subs) {
         const prev = old.get(s.inst.uid);
         const p = { id: s.inst.uid, inst: s.inst, def: s.def, y, h: s.h, top: y + LEGEND_H, bot: y + s.h - 4, min: 0, max: 1 };
@@ -374,6 +389,15 @@
       if (!layer) return;
       layer.innerHTML = '';
       const DEFS = global.CTIndicators.DEFS;
+      this.tabsEl = null;
+      if (this.paneTabs && this.paneTabs.length) {
+        const t = document.createElement('div');
+        t.className = 'ct-pane-tabs';
+        t.setAttribute('role', 'tablist');
+        t.innerHTML = this.paneTabs.map((x) => '<button type="button" role="tab" data-pane-tab="' + x.uid + '" aria-selected="' + (x.uid === this.activePaneUid) + '">' + x.name + '</button>').join('');
+        layer.appendChild(t);
+        this.tabsEl = t;
+      }
       for (const p of this.panes) {
         if (p.id === 'main') continue;
         const def = DEFS[p.inst.type];
@@ -402,6 +426,10 @@
     }
 
     _placeLegends() {
+      if (this.tabsEl && this.tabsY !== null) {
+        this.tabsEl.style.top = this.tabsY + 'px';
+        this.tabsEl.style.width = this.plotW + 'px';
+      }
       for (const p of this.panes || []) {
         if (!p.legendEl) continue;
         p.legendEl.style.top = (p.y + 1) + 'px';
@@ -413,6 +441,14 @@
       const layer = this.els.legendLayer;
       if (!layer) return;
       layer.addEventListener('click', (e) => {
+        const tb = e.target.closest('[data-pane-tab]');
+        if (tb) {
+          this.activePaneUid = tb.dataset.paneTab;
+          this._layout();
+          this._buildLegends();
+          this.requestDraw(true);
+          return;
+        }
         const b = e.target.closest('[data-act]');
         if (!b) return;
         const lg = b.closest('[data-uid]');
