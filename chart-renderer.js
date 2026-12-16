@@ -713,6 +713,7 @@
       if (L.liqmap) this._drawLiqMap(ctx);
       if (L.liqd) this._drawLiqDiamonds(ctx);
       if (L.book) this._drawBook(ctx);
+      if (L.hlliq) this._drawHlLiq(ctx);
       if (L.walls !== false) this._drawWalls(ctx);
       if (L.big !== false) this._drawBigOrders(ctx);
       this._drawLastPriceLine(ctx);
@@ -1178,6 +1179,48 @@
           ctx.fillStyle = 'rgba(235,242,250,0.95)';
           ctx.fillText(fmtCompact(v.o.notional), v.x, v.y);
         }
+      }
+      ctx.restore();
+    }
+
+    /** Цены ликвидации крупных кошельков Hyperliquid (из /api/hl): засечки у правого края + сумма позиции. */
+    _drawHlLiq(ctx) {
+      const e = this.engine;
+      if (!e) return;
+      const H = (global.__ctHl = global.__ctHl || { t: 0, d: null, busy: false });
+      if (Date.now() - H.t > 30000 && !H.busy) {
+        H.busy = true;
+        const cfg = global.CT_CONFIG || {};
+        const st = /\.github\.io$/.test(location.hostname) || location.protocol === 'file:';
+        const API = st ? String(cfg.marginApi || '').replace(/\/+$/, '') : '';
+        if (st && !API) { H.t = Date.now(); H.busy = false; return; }
+        fetch(API + '/api/hl', { cache: 'no-store' }).then((r) => r.json()).then((d) => { H.d = d; }).catch(() => {}).then(() => { H.t = Date.now(); H.busy = false; this.requestDraw(true); });
+      }
+      const pos = H.d && H.d.positions;
+      const base = String(e.symbol || '').replace(/USDT.*$/, '');
+      ctx.save();
+      ctx.font = '9px ' + (this.C && this.C.mono ? this.C.mono : 'monospace');
+      ctx.textAlign = 'right';
+      ctx.textBaseline = 'middle';
+      if (!pos) {
+        ctx.fillStyle = this.rgba(this.C.faint, 0.9);
+        ctx.fillText('ликв. кошельков HL: загрузка/нет данных', this.plotW - 4, 12);
+        ctx.restore();
+        return;
+      }
+      const vis = pos.filter((p) => p.coin === base && p.liq > 0).map((p) => ({ p, y: this.yOf(p.liq) })).filter((o) => o.y > 4 && o.y < this.mainH - 4)
+        .sort((a, b) => b.p.value - a.p.value).slice(0, 6);
+      if (!vis.length) {
+        ctx.fillStyle = this.rgba(this.C.faint, 0.9);
+        ctx.fillText('ликв. кошельков HL: в этом диапазоне цен нет', this.plotW - 4, 12);
+      }
+      for (const o of vis) {
+        const col = o.p.side === 'long' ? this.C.down : this.C.up;
+        ctx.strokeStyle = this.rgba(col, 0.9);
+        ctx.fillStyle = this.rgba(col, 0.9);
+        ctx.lineWidth = 2;
+        ctx.beginPath(); ctx.moveTo(this.plotW - 26, o.y); ctx.lineTo(this.plotW, o.y); ctx.stroke();
+        ctx.fillText('HL ' + (o.p.side === 'long' ? 'лонг' : 'шорт') + ' ' + fmtCompact(o.p.value), this.plotW - 30, o.y);
       }
       ctx.restore();
     }
