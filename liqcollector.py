@@ -235,6 +235,23 @@ class LiqCollector:
                 f.write('\n'.join(lines) + '\n')
 
     # ------------------------------------------------------------ API
+    def by_base(self, base, hours=48):
+        """Минутные суммы ликвидаций одной монеты по всем биржам: [[t, long, short]]."""
+        base = base.upper()
+        from_ms = (time.time() - max(1, min(48, float(hours))) * 3600) * 1000
+        out = []
+        with self.lock:
+            for mk in sorted(self.min):
+                if mk < from_ms:
+                    continue
+                lo = sh = 0.0
+                for (ex, b), v in self.min[mk].items():
+                    if b == base:
+                        lo += v[0]; sh += v[1]
+                if lo or sh:
+                    out.append([mk, round(lo, 2), round(sh, 2)])
+        return {'base': base, 'rows': out, 'since': int(self.first_start * 1000)}
+
     def snapshot(self, hours=48):
         now = time.time()
         hours = max(1, min(48, float(hours)))

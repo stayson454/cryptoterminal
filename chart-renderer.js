@@ -711,6 +711,7 @@
         else this._drawProfiles(ctx, i0, i1);
       }
       if (L.liqmap) this._drawLiqMap(ctx);
+      if (L.liqd) this._drawLiqDiamonds(ctx);
       if (L.walls !== false) this._drawWalls(ctx);
       if (L.big !== false) this._drawBigOrders(ctx);
       this._drawLastPriceLine(ctx);
@@ -1175,6 +1176,51 @@
           ctx.fillStyle = 'rgba(235,242,250,0.95)';
           ctx.fillText(fmtCompact(v.o.notional), v.x, v.y);
         }
+      }
+      ctx.restore();
+    }
+
+    /** Ромбы реальных ликвидаций (сервер, Binance+Bybit+OKX): лонги — под свечой, шорты — над ней. */
+    _drawLiqDiamonds(ctx) {
+      const e = this.engine;
+      const rows = e && e.liqMin;
+      const cs = e && e.candles;
+      if (!rows || !rows.length || !cs || !cs.length) return;
+      const tf = e.tfMs || 60000;
+      const t0 = cs[0].t;
+      const agg = new Map();
+      for (const r of rows) {
+        const ct = r[0] - ((r[0] - t0) % tf + tf) % tf;
+        let g = agg.get(ct);
+        if (!g) { g = { lo: 0, sh: 0 }; agg.set(ct, g); }
+        g.lo += r[1]; g.sh += r[2];
+      }
+      const minUsd = 200000;
+      const byT = new Map(cs.map((c) => [c.t, c]));
+      const items = [];
+      for (const [t, g] of agg) {
+        const c = byT.get(t);
+        if (!c) continue;
+        const x = this._tx(t + tf / 2);
+        if (x < -10 || x > this.plotW + 10) continue;
+        if (g.lo >= minUsd) items.push({ x, y: this.yOf(c.l) + 12, v: g.lo, side: 'long' });
+        if (g.sh >= minUsd) items.push({ x, y: this.yOf(c.h) - 12, v: g.sh, side: 'short' });
+      }
+      if (!items.length) return;
+      const mx = Math.max.apply(null, items.map((i) => i.v));
+      ctx.save();
+      ctx.font = '9px ' + (this.C && this.C.mono ? this.C.mono : 'monospace');
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      for (const it of items) {
+        const r = 4 + 6 * Math.sqrt(it.v / mx);
+        ctx.fillStyle = it.side === 'long' ? 'rgba(255,214,102,0.85)' : 'rgba(255,238,170,0.85)';
+        ctx.strokeStyle = 'rgba(120,90,10,0.9)';
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.moveTo(it.x, it.y - r); ctx.lineTo(it.x + r, it.y); ctx.lineTo(it.x, it.y + r); ctx.lineTo(it.x - r, it.y);
+        ctx.closePath(); ctx.fill(); ctx.stroke();
+        if (r > 7.5) { ctx.fillStyle = '#222'; ctx.fillText(fmtCompact(it.v), it.x, it.y + (it.side === 'long' ? r + 8 : -r - 8)); }
       }
       ctx.restore();
     }

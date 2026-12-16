@@ -532,6 +532,8 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                     return self._json(clean(HL.snapshot()))
                 if u.path == '/api/liq':
                     return self._json(LIQ.snapshot(float(q.get('hours', 48))))
+                if u.path == '/api/liqmin':
+                    return self._json(LIQ.by_base(q.get('base', 'BTC'), float(q.get('hours', 48))))
                 if u.path == '/api/poc':
                     r = TREC.poc(q.get('symbol', 'BTCUSDT').upper(), int(q.get('tf', 300000)), int(q.get('from', 0)), int(q.get('to', 9e15)))
                     return self._json(r if r is not None else {'error': 'unsupported'}, 200 if r is not None else 400)

@@ -758,6 +758,8 @@
       if (staticHost && !API) return;
       const from = this.candles[0].t;
       try {
+        fetchJSON(API + '/api/liqmin?base=' + this.symbol.replace('USDT', '') + '&hours=48', 1)
+          .then((r) => { if (gen === this.gen) this.liqMin = r.rows || []; }).catch(() => {});
         const [poc, big] = await Promise.all([
           fetchJSON(API + '/api/poc?symbol=' + this.symbol + '&tf=' + this.tfMs + '&from=' + from, 1),
           fetchJSON(API + '/api/big?symbol=' + this.symbol + '&from=' + from, 1)
