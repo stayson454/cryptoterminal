@@ -957,6 +957,22 @@
         } else {
           ctx.fillRect(x - 1, Math.round(top), 3, Math.round(hgt) || 1);
         }
+        // POC: светлая засечка на цене с максимальным объёмом свечи (только по реальным кластерам)
+        if (this.opt.layers.poc !== false && this.engine) {
+          let pocP = null;
+          if (c.covered && c.clusters && this.engine.rowsFor) {
+            const rows = this.engine.rowsFor(c, this.opt.rowSize);
+            let best = null; let bv = 0;
+            for (const r of rows) { const v = r.b + r.s; if (v > bv) { bv = v; best = r; } }
+            if (best) pocP = best.p + this.opt.rowSize / 2;
+          } else if (c.pocSrv) pocP = c.pocSrv;   // запись сервера для свечей, которых не было в браузере
+          if (pocP !== null) {
+            const y = Math.round(this.yOf(pocP));
+            const w = Math.max(4, Math.round(bw * 0.6));
+            ctx.fillStyle = 'rgba(235,242,250,0.9)';
+            ctx.fillRect(Math.round(x - w / 2), y, w, 2);
+          }
+        }
       }
     }
 

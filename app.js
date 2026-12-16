@@ -241,7 +241,7 @@
         const b = e.target.closest('[data-layer]');
         if (!b) return;
         const c = this.cell;
-        c.layers = Object.assign({ big: true, walls: true }, c.layers || LAYER_PRESETS[c.view] || LAYER_PRESETS.candles);
+        c.layers = Object.assign({ big: true, walls: true, poc: true }, c.layers || LAYER_PRESETS[c.view] || LAYER_PRESETS.candles);
         c.layers[b.dataset.layer] = !c.layers[b.dataset.layer];
         save();
         this.pushOptions();
@@ -375,7 +375,7 @@
       const c = this.cell;
       const e = this.engine;
       const base = (e.info && e.info.base) || D.assetOf(c.symbol);
-      const layers = Object.assign({ big: true, walls: true }, c.layers || LAYER_PRESETS[c.view] || LAYER_PRESETS.candles);
+      const layers = Object.assign({ big: true, walls: true, poc: true }, c.layers || LAYER_PRESETS[c.view] || LAYER_PRESETS.candles);
       const heatAlpha = c.heatAlpha === undefined ? 0.35 : c.heatAlpha;
       this.renderer.setOptions({
         view: c.view,
@@ -425,6 +425,7 @@
       if (layers.clusters) {
         parts.push('<b>Кластеры — исполненные сделки</b>: ' + sw('--color-up', 'покупки (ask)') + ' ' + sw('--color-down', 'продажи (bid)') + ' · длина = объём уровня');
       }
+      if (layers.poc) parts.push('<b>POC — цена свечи с наибольшим объёмом сделок</b>: светлая засечка на каждой свече (только там, где есть реальные сделки)');
       if (layers.big) parts.push('<b>Крупные — рыночные заявки тейкеров</b> (сведённые исполнения): ' + sw('--color-up', 'покупка') + ' ' + sw('--color-down', 'продажа') + ' · радиус ~ √суммы, показаны верхние 20 %');
       if (layers.liqmap) parts.push('<b>Ликвидации — ОЦЕНКА</b> по изменениям открытого интереса (модель, не реальные позиции): ' + sw('--color-down', 'лонги (при падении)') + ' ' + sw('--color-up', 'шорты (при росте)') + ' · плечи 10–100×, mmr 0,5 %, история 7 дн.');
       if (layers.walls) parts.push('<b>Стенки — крупные лимитные заявки</b> (бакет ≥ 2× медианы окна): линия от появления до исчезновения, жирнее = крупнее; «стоит» — подпись у края');

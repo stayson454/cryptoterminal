@@ -72,7 +72,7 @@
   const MAIN_CANDLES = 300;
   const MAX_CANDLES = 3000;
   const DEPTH_POLL_MS = 3000;
-  const BACKFILL_PAGES = 16;
+  const BACKFILL_PAGES = 40;
   const LOGSTEP = Math.log(1 + BUCKET_PCT / 100);
   const MINUTE = 60e3;
   const BIG_STORE_USD = 100000;    // храним заявки от этой суммы, на графике фильтруем
@@ -740,9 +740,43 @@
       if (gen !== this.gen) return;
       this.depthTimer = setInterval(() => this._pollDepth(gen), DEPTH_POLL_MS);
 
+      await this._loadServerHistory(gen);
+      if (gen !== this.gen) return;
+      this.srvTimer = setInterval(() => { this._loadServerHistory(gen).then(() => { if (gen === this.gen) this.emit('reload', this); }); }, 60000);
+
       this._recomputeAll();
       this.ready = true;
       this.emit('reload', this);
+    }
+
+    /** История, записанная нашим сервером (BTC/ETH/SOL фьючерсы Binance): POC старых свечей и крупные заявки до открытия страницы. */
+    async _loadServerHistory(gen) {
+      if (this.market !== 'futures' || !/^(BTC|ETH|SOL)USDT$/.test(this.symbol) || !this.candles.length) return;
+      const cfg = window.CT_CONFIG || {};
+      const staticHost = /\.github\.io$/.test(location.hostname) || location.protocol === 'file:';
+      const API = staticHost ? String(cfg.marginApi || '').replace(/\/+$/, '') : '';
+      if (staticHost && !API) return;
+      const from = this.candles[0].t;
+      try {
+        const [poc, big] = await Promise.all([
+          fetchJSON(API + '/api/poc?symbol=' + this.symbol + '&tf=' + this.tfMs + '&from=' + from, 1),
+          fetchJSON(API + '/api/big?symbol=' + this.symbol + '&from=' + from, 1)
+        ]);
+        if (gen !== this.gen) return;
+        const byT = new Map(this.candles.map((c) => [c.t, c]));
+        for (const r of poc.rows || []) { const c = byT.get(r[0]); if (c) { c.pocSrv = r[1]; c.pocSrvV = r[2]; } }
+        // крупные заявки сервера — только там, где локальной ленты сделок нет (до coverageStart)
+        const cov = isFinite(this.coverageStart) ? this.coverageStart : Date.now();
+        const have = new Set(this.bigOrders.map((o) => o.t));
+        const add = [];
+        for (const r of big.rows || []) {
+          if (r[0] >= cov || have.has(r[0])) continue;
+          add.push({ t: r[0], buy: !!r[1], price: r[2], pmin: r[2], pmax: r[2], qty: r[3], notional: r[4], fills: 0, srv: true });
+        }
+        if (add.length) {
+          this.bigOrders = add.concat(this.bigOrders.filter((o) => !o.srv)).sort((a, b) => a.t - b.t);
+        }
+      } catch (e) { /* сервер недоступен — остаётся то, что есть в браузере */ }
     }
 
     async setBase(base) {
@@ -809,6 +843,7 @@
       if (this.wsRetryTimer) { clearTimeout(this.wsRetryTimer); this.wsRetryTimer = null; }
       if (this.depthTimer) { clearInterval(this.depthTimer); this.depthTimer = null; }
       if (this.wdTimer) { clearInterval(this.wdTimer); this.wdTimer = null; }
+      if (this.srvTimer) { clearInterval(this.srvTimer); this.srvTimer = null; }
       this.wsOpenedOnce = false;
       this.depthBusy = 0;
     }

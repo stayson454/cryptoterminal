@@ -39,6 +39,7 @@ import urllib.request
 
 from hlwhales import HlWhales
 from notifier import Notifier
+from tradesrec import TradeRec
 from liqcollector import LiqCollector
 
 ROOT = os.path.dirname(os.path.abspath(__file__))
@@ -531,6 +532,12 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                     return self._json(clean(HL.snapshot()))
                 if u.path == '/api/liq':
                     return self._json(LIQ.snapshot(float(q.get('hours', 48))))
+                if u.path == '/api/poc':
+                    r = TREC.poc(q.get('symbol', 'BTCUSDT').upper(), int(q.get('tf', 300000)), int(q.get('from', 0)), int(q.get('to', 9e15)))
+                    return self._json(r if r is not None else {'error': 'unsupported'}, 200 if r is not None else 400)
+                if u.path == '/api/big':
+                    r = TREC.big_orders(q.get('symbol', 'BTCUSDT').upper(), int(q.get('from', 0)))
+                    return self._json(r if r is not None else {'error': 'unsupported'}, 200 if r is not None else 400)
                 if u.path == '/api/calendar':
                     return self._json(calendar_get())
                 if u.path == '/api/margin/status':
@@ -561,6 +568,7 @@ CAL_URL = 'https://nfs.faireconomy.media/ff_calendar_thisweek.json'
 LIQ = None
 HL = None
 NOTIFY = None
+TREC = None
 
 
 def calendar_get():
@@ -624,6 +632,9 @@ def main():
     LIQ = LiqCollector(DATA_DIR)
     LIQ.on_event = NOTIFY.on_liq
     LIQ.start()
+    global TREC
+    TREC = TradeRec(DATA_DIR)
+    TREC.start()
     global HL
     HL = HlWhales()
     HL.on_event = NOTIFY.on_whale_event
