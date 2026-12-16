@@ -202,7 +202,7 @@
         this.barW = this._defaultBarW();
         if (this.viewEnd !== null && n) {
           const rightPx = Math.max(0, (this.viewEnd - (n - 1)) * oldW);
-          this.viewEnd = (n - 1) + Math.min(rightPx, this.plotW * 0.5) / this.barW;
+          this.viewEnd = (n - 1) + Math.min(rightPx, this.plotW * 0.3) / this.barW;
         }
       }
       this.requestDraw(true);
@@ -247,7 +247,7 @@
       this.barW = this._defaultBarW();
       this.auto = true;
       const n = this._candles().length;
-      this.viewEnd = n ? (n - 1) + 0.5 + (this.plotW * 0.28) / this.barW : 0;
+      this.viewEnd = n ? (n - 1) + 0.5 + (this.plotW * 0.12) / this.barW : 0;
       this._lastLen = n;
       this._syncAutoBtn();
       this.requestDraw(true);
@@ -266,8 +266,8 @@
       const n = this._candles().length;
       // предыдущая последняя свеча (n-2) была на экране → сохраняем отступ справа
       if (this.viewEnd !== null && this.viewEnd >= n - 2 - 1e-9 && this.viewEnd - this.plotW / this.barW <= n - 2) this.viewEnd += 1;
-      // страховка: пустое место справа не больше ~45% ширины графика
-      const maxRight = (n - 1) + (this.plotW * 0.45) / this.barW;
+      // страховка: пустое место справа не больше ~30% ширины графика
+      const maxRight = (n - 1) + (this.plotW * 0.30) / this.barW;
       if (this.viewEnd !== null && this.viewEnd > maxRight) this.viewEnd = maxRight;
       this._lastLen = n;
       this.requestDraw(true);
